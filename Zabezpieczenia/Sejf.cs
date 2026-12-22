@@ -123,6 +123,8 @@ public sealed class Sejf
         byte[] k;
         try { k = Szyfr.Odszyfruj(Szyfr.ZHasla(haslo, Sol, Iteracje), PodHaslem, OpisKlucza); }
         catch (CryptographicException) { return false; }
+        // Podmieniona w pliku koperta otwiera sie swoim haslem, ale kryje inny klucz. Nie moze odblokowac otwartego sejfu.
+        if (_klucz != null && !CryptographicOperations.FixedTimeEquals(k, _klucz)) return false;
         if (_klucz == null) Przyjmij(k);
         if (Obcy)
         {

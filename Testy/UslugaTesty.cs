@@ -114,6 +114,88 @@ public sealed class UslugaTesty : IDisposable
     }
 
     [Fact]
+    public void Nieudane_usuniecie_nie_zatrzymuje_tunelu_na_stale()
+    {
+        List<string> polaczone = [];
+        PracaUslugi p = Praca(polaczone);
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1), Sila = true });
+        string tmp = Path.Combine(_folder, "tunele.dat.tmp");
+        Directory.CreateDirectory(tmp);
+        Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
+        p.Tyknij();
+        Czekaj(() => polaczone.Count == 1);
+    }
+
+    [Fact]
+    public void Nieczytelny_plik_nie_kasuje_tuneli()
+    {
+        string plik = Path.Combine(_folder, "tunele.dat");
+        Praca([]).Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
+        byte[] dobry = File.ReadAllBytes(plik);
+        PracaUslugi p = Praca([]);
+        p.PrzerwaOdczytu = 1;
+        using (File.Open(plik, FileMode.Open, FileAccess.Read, FileShare.None))    // np. antywirus przy starcie Windows
+        {
+            p.Wczytaj();
+            Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }));   // pusta lista kazalaby oknu usunac usluge
+        }
+        p.Wylogowanie();
+        Assert.Equal(dobry, File.ReadAllBytes(plik));
+        p.Wczytaj();
+        Assert.Equal("a", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single().Nazwa);
+
+        File.WriteAllText(plik, "zepsuty");
+        PracaUslugi n = Praca([]);
+        n.PrzerwaOdczytu = 1;
+        n.Wczytaj();
+        Assert.Empty(n.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele);
+        Assert.Equal("zepsuty", File.ReadAllText(Directory.GetFiles(_folder, "*.uszkodzony").Single()));
+    }
+
+    [Fact]
+    public void Nastepny_tunel_czeka_az_poprzedni_zalozy_trasy()
+    {
+        List<TunelProces> polaczone = [];
+        var p = new PracaUslugi(_folder)
+        {
+            Planuj = (x, _, _) => new Zlecenie { Nazwa = x.Nazwa }, StartWindows = () => _start,
+            Laczenie = (t, _) => { t.Faza = Faza.Laczenie; polaczone.Add(t); return Task.CompletedTask; },
+        };
+        for (int i = 1; i < 3; i++) p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("t" + i, i), Sila = true });
+        p.Tyknij();
+        Czekaj(() => polaczone.Count == 1);
+        Thread.Sleep(600);
+        Assert.Single(polaczone);
+        polaczone[0].Faza = Faza.Polaczony;
+        Czekaj(() => polaczone.Count == 2);
+    }
+
+    [Fact]
+    public async Task Milczacy_klient_nie_wylacza_kanalu()
+    {
+        string nazwa = "wgfrog-test-" + Guid.NewGuid().ToString("N");
+        using var koniec = new CancellationTokenSource();
+        int przedtem = UslugaWindows.CzasKlienta;
+        UslugaWindows.CzasKlienta = 700;
+        try
+        {
+            Task serwer = UslugaWindows.Obsluguj(() => new NamedPipeServerStream(nazwa, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous), Praca([]), false, koniec.Token);
+            using (var milczy = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                await milczy.ConnectAsync(5000);
+                await Task.Delay(1500);
+            }
+            using var k = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await k.ConnectAsync(5000);
+            await k.WriteAsync(Encoding.UTF8.GetBytes("""{"Co":"stan"}""" + "\n"));
+            Assert.NotNull(await new StreamReader(k, Encoding.UTF8).ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            koniec.Cancel();
+            await serwer.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { UslugaWindows.CzasKlienta = przedtem; }
+    }
+
+    [Fact]
     public async Task Kanal_przenosi_polecenia_i_bledy()
     {
         PracaUslugi p = Praca([]);

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using FrogVXLAN.Procesy;
 using FrogVXLAN.Siec;
+using FrogVXLAN.Zabezpieczenia;
 
 namespace FrogVXLAN.Usluga;
 
@@ -24,6 +25,7 @@ public sealed class PracaUslugi
         public bool Rozlaczany;
         public long NastepnaProba;
         public string Uwaga = "";
+        public volatile bool WKolejce;
     }
 
     private readonly Lock _zamek = new();
@@ -33,6 +35,12 @@ public sealed class PracaUslugi
     private readonly SemaphoreSlim _laczenie = new(1, 1);
     private long _numer;
     private volatile bool _koniec;
+    private int _czekaPolecen;
+
+    /// <summary>Plik tuneli jest, ale nie da sie go odczytac. Zapis pustej listy skasowalby je, wiec do udanego odczytu nic nie zapisujemy.</summary>
+    private volatile bool _nieczytany;
+    private long _ponowOdczyt;
+    internal int PrzerwaOdczytu = 500;
 
     // Testy podmieniaja laczenie, zeby nie zakladac prawdziwych kart.
     internal Func<Profil, string, Action<string>, Zlecenie> Planuj = Plan.Samoczynnie;
@@ -48,16 +56,39 @@ public sealed class PracaUslugi
 
     public void Wczytaj()
     {
-        if (!File.Exists(_plik)) return;
-        try
+        if (!File.Exists(_plik)) { _nieczytany = false; return; }
+        for (int proba = 1; ; proba++)
         {
-            byte[] dane = ProtectedData.Unprotect(File.ReadAllBytes(_plik), null, DataProtectionScope.LocalMachine);
-            ZapisUslugi z = JsonSerializer.Deserialize(dane, JsonUslugi.Default.ZapisUslugi) ?? new();
-            Angielski = z.Angielski;
-            bool tenSamStart = Math.Abs((z.StartWindows - StartWindows()).TotalSeconds) < 60;
-            foreach (WpisUslugi w in z.Tunele) _tunele.Add(Nowa(w, !(tenSamStart && z.Wstrzymane.Contains(w.Id))));
+            try { Odczytaj(); _nieczytany = false; return; }
+            catch (Exception e) when (e is CryptographicException or JsonException or IOException or UnauthorizedAccessException)
+            {
+                if (proba < 4) { Thread.Sleep(PrzerwaOdczytu); continue; }
+                if (!_nieczytany) Dziennik(T("BŁĄD: nie udało się odczytać tuneli usługi: ", "ERROR: could not read the service tunnels: ") + e.Message);
+                _nieczytany = !(e is CryptographicException or JsonException && Odloz());
+                _ponowOdczyt = Environment.TickCount64 + PonawiajCo * 1000;
+                return;
+            }
         }
-        catch (Exception e) when (e is CryptographicException or JsonException or IOException) { Dziennik(T("BŁĄD: nie udało się odczytać tuneli usługi: ", "ERROR: could not read the service tunnels: ") + e.Message); }
+    }
+
+    /// <summary>Uszkodzony plik zostaje pod inna nazwa, a okno odda usludze swoje tunele od nowa.</summary>
+    private bool Odloz()
+    {
+        string kopia = $"{_plik}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
+        try { File.Move(_plik, kopia); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        Dziennik(T($"Plik zachowany jako {Path.GetFileName(kopia)}.", $"The file was kept as {Path.GetFileName(kopia)}."));
+        return true;
+    }
+
+    private void Odczytaj()
+    {
+        byte[] dane = ProtectedData.Unprotect(File.ReadAllBytes(_plik), null, DataProtectionScope.LocalMachine);
+        ZapisUslugi z = JsonSerializer.Deserialize(dane, JsonUslugi.Default.ZapisUslugi) ?? new();
+        Angielski = z.Angielski;
+        bool tenSamStart = Math.Abs((z.StartWindows - StartWindows()).TotalSeconds) < 60;
+        Pozycja[] nowe = [.. z.Tunele.Select(w => Nowa(w, !(tenSamStart && z.Wstrzymane.Contains(w.Id))))];
+        lock (_zamek) _tunele.AddRange(nowe);
     }
 
     internal Func<DateTime> StartWindows = () => DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64);
@@ -65,12 +96,13 @@ public sealed class PracaUslugi
     /// <summary>Zawsze przed zmiana w pamieci: gdy zapis sie nie uda, nic sie nie zmienia i okno dostaje blad.</summary>
     private void Zapisz(IEnumerable<(WpisUslugi Wpis, bool Chciany)> tunele)
     {
+        if (_nieczytany) throw new IOException(BrakOdczytu);
         (WpisUslugi Wpis, bool Chciany)[] t = [.. tunele];
         var z = new ZapisUslugi { Tunele = [.. t.Select(x => x.Wpis)], Wstrzymane = [.. t.Where(x => !x.Chciany).Select(x => x.Wpis.Id)], StartWindows = StartWindows(), Angielski = Angielski };
-        byte[] dane = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(z, JsonUslugi.Default.ZapisUslugi), null, DataProtectionScope.LocalMachine);
-        File.WriteAllBytes(_plik + ".tmp", dane);
-        File.Move(_plik + ".tmp", _plik, true);
+        ZapisPliku.Calosc(_plik, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(z, JsonUslugi.Default.ZapisUslugi), null, DataProtectionScope.LocalMachine));
     }
+
+    private static string BrakOdczytu => T("Usługa nie może teraz odczytać swoich tuneli. Spróbuje ponownie za chwilę.", "The service cannot read its tunnels right now. It will try again shortly.");
 
     private Pozycja Nowa(WpisUslugi w, bool chciana)
     {
@@ -98,6 +130,11 @@ public sealed class PracaUslugi
     /// <summary>Wolane co sekunde.</summary>
     public void Tyknij()
     {
+        if (_nieczytany)
+        {
+            if (!_koniec && Environment.TickCount64 >= _ponowOdczyt) Wczytaj();
+            return;
+        }
         Pozycja[] wszystkie;
         lock (_zamek) wszystkie = [.. _tunele];
         long teraz = Environment.TickCount64;
@@ -105,8 +142,9 @@ public sealed class PracaUslugi
         foreach (Pozycja p in wszystkie)
         {
             p.Tunel.Tyknij();
-            if (_koniec || !SiecPozwala(p) || !p.Chciany || p.Tunel.Aktywny || teraz < p.NastepnaProba) continue;
+            if (_koniec || !SiecPozwala(p) || !p.Chciany || p.Tunel.Aktywny || p.WKolejce || teraz < p.NastepnaProba) continue;
             p.NastepnaProba = teraz + PonawiajCo * 1000;
+            p.WKolejce = true;
             _ = Sprobuj(p);
         }
     }
@@ -185,13 +223,15 @@ public sealed class PracaUslugi
         await _laczenie.WaitAsync();
         try
         {
+            // Polecenie z okna nie moze czekac za dlugo, bo okno uznaloby, ze usluga nie odpowiada.
+            for (int i = 0; i < 60 && !_koniec && Volatile.Read(ref _czekaPolecen) == 0 && InnySieLaczy(p); i++) await Task.Delay(250);
             lock (_zamek) if (!_tunele.Contains(p)) return;   // okno wlasnie go zmienilo albo zabralo
             if (_koniec || !p.Chciany || p.Tunel.Aktywny || !SiecPozwala(p)) return;
             Zlecenie z;
             try
             {
                 if (p.Wpis.Vxlan != null && InnyVxlan(p)) throw new InvalidOperationException(T("VXLAN działa już w innym tunelu, a karta VXLAN jest jedna.", "VXLAN is already running in another tunnel, and there is only one VXLAN adapter."));
-                z = await Task.Run(() => Planuj(p.Tunel.Profil, p.Tunel.Karta, s => Dziennik($"[{p.Wpis.Nazwa}] {s}")));
+                z = await Task.Run(() => Planuj(p.Wpis.NaProfil(), p.Tunel.Karta, s => Dziennik($"[{p.Wpis.Nazwa}] {s}")));
             }
             catch (Exception e)
             {
@@ -204,7 +244,16 @@ public sealed class PracaUslugi
             if (_koniec || !p.Chciany || !SiecPozwala(p)) return;
             await Laczenie(p.Tunel, z);
         }
-        finally { _laczenie.Release(); }
+        finally
+        {
+            p.WKolejce = false;
+            _laczenie.Release();
+        }
+    }
+
+    private bool InnySieLaczy(Pozycja p)
+    {
+        lock (_zamek) return _tunele.Any(x => x != p && x.Tunel.Faza == Faza.Laczenie);
     }
 
     private bool InnyVxlan(Pozycja p)
@@ -215,12 +264,22 @@ public sealed class PracaUslugi
     public Odpowiedz Wykonaj(Rozkaz r)
     {
         if (r.Angielski is { } a) Angielski = a;
+        if (_nieczytany) throw new InvalidOperationException(BrakOdczytu);   // pusta lista wygladalaby jak usluga bez tuneli, a taka okno usuwa
         if (r.Co != Rozkaz.Stan)
         {
-            if (r.Co is Rozkaz.Rozlacz or Rozkaz.Usun && Znajdz(r.Id) is { } p) p.Chciany = false;   // od razu, zeby samoczynne laczenie ustapilo
+            Pozycja? p = r.Co is Rozkaz.Rozlacz or Rozkaz.Usun ? Znajdz(r.Id) : null;
+            bool chciany = p is { Chciany: true };
+            if (p != null) p.Chciany = false;   // od razu, zeby samoczynne laczenie ustapilo
             // Ta sama kolejka co samoczynne laczenie. Inaczej tunel podmieniony w jego trakcie zostawilby proces, nad ktorym nikt nie panuje.
-            _laczenie.Wait();
+            Interlocked.Increment(ref _czekaPolecen);
+            try { _laczenie.Wait(); }
+            finally { Interlocked.Decrement(ref _czekaPolecen); }
             try { Zmien(r); }
+            catch when (r.Co == Rozkaz.Usun && p != null)
+            {
+                (p.Chciany, p.NastepnaProba) = (chciany, 0);   // tunel zostal, wiec ma dzialac jak przedtem
+                throw;
+            }
             finally { _laczenie.Release(); }
         }
         return Migawka(r.PoLinii);

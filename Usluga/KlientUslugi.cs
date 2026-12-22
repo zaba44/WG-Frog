@@ -60,7 +60,7 @@ public sealed partial class KlientUslugi
     }
 
     public Task Ustaw(WpisUslugi w, bool polacz) => Wyslij(new Rozkaz { Co = Rozkaz.Ustaw, Id = w.Id, Wpis = w, Sila = polacz });
-    public Task Usun(Guid id) => Wyslij(new Rozkaz { Co = Rozkaz.Usun, Id = id });
+    public Task<Odpowiedz> Usun(Guid id) => Wyslij(new Rozkaz { Co = Rozkaz.Usun, Id = id });
     public Task Polacz(Guid id, Zlecenie z) => Wyslij(new Rozkaz { Co = Rozkaz.Polacz, Id = id, Zlecenie = z });
     public Task Rozlacz(Guid id, bool sila) => Wyslij(new Rozkaz { Co = Rozkaz.Rozlacz, Id = id, Sila = sila });
 }

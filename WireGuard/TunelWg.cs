@@ -21,6 +21,7 @@ public sealed class TunelWg : IDisposable
     private readonly List<Wezel> _budzone;
 
     public int Mtu { get; }
+    public int Indeks { get; }
     public string KluczPubliczny { get; }
 
     public static string NazwaKarty(string profil) => "Frog-" + profil;
@@ -69,7 +70,7 @@ public sealed class TunelWg : IDisposable
         {
             _karta.Konfiguruj(cfg, _adresy);
             _karta.Wlacz();
-            int indeks = Trasy.Indeks(_karta.Luid);
+            int indeks = Indeks = Trasy.Indeks(_karta.Luid);
             bool domyslna4 = trasy.Any(t => t.PrefixLength == 0 && t.BaseAddress.AddressFamily == AddressFamily.InterNetwork);
             bool domyslna6 = trasy.Any(t => t.PrefixLength == 0 && t.BaseAddress.AddressFamily == AddressFamily.InterNetworkV6);
             SystemSieci.UstawWg(indeks, AddressFamily.InterNetwork, Mtu, domyslna4);

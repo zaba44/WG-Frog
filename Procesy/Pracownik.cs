@@ -86,7 +86,7 @@ internal static class Pracownik
 
             if (z.WireGuard.Length > 0)
                 wg = new TunelWg(z.Nazwa, z.Id, KonfiguracjaWg.Parsuj(z.WireGuard), [.. z.Trasy.Select(IPNetwork.Parse)], z.AdresyJakoHost, z.Dns, Dziennik);
-            if (z.Vxlan != null) vxlan = new Polaczenie(z.Vxlan, Dziennik);
+            if (z.Vxlan != null) vxlan = new Polaczenie(z.Vxlan, Dziennik, wg?.Indeks);
 
             var melduj = new Thread(() => Melduj(wg, vxlan, koniec)) { IsBackground = true, Name = "Stan" };
             melduj.Start();

@@ -14,7 +14,7 @@ public enum Faza { Rozlaczony, Laczenie, Polaczony, NieOdpowiada, Rozlaczanie, B
 /// <summary>Strona okna: uruchamia proces tunelu, zbiera meldunki, w razie potrzeby konczy go na sile.</summary>
 public sealed class TunelProces(Profil profil, Action<string> dziennik)
 {
-    private const int CiszaPrzedAlarmem = 15;   // tykniecia zegara, nie czas - uspiony komputer nie wywola alarmu
+    private const int CiszaPrzedAlarmem = 15, CiszaPrzyLaczeniu = 90;   // tykniecia zegara, nie czas - uspiony komputer nie wywola alarmu
 
     private readonly SemaphoreSlim _kolejka = new(1, 1);
     private Process? _proces;
@@ -84,7 +84,7 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
     public async Task Polacz(Zlecenie z)
     {
         _probyPonowne = 0;
-        if (Usluga is not { } u) { await Uruchom(z); return; }
+        if (Usluga is not { } u) { await Uruchom(z, false); return; }
         (Ostatnie, Stan, Blad, Od, Faza) = (z, null, "", null, Faza.Laczenie);
         await Zlec(() => u.Polacz(Profil.Id, z));
     }
@@ -119,12 +119,18 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
         if (_polecenia == 0) (Faza, Blad, Stan) = (Faza.Blad, blad, null);
     }
 
-    private async Task Uruchom(Zlecenie z)
+    /// <summary>Proces zaklada trasy juz po powrocie z Polacz. Nastepny tunel musi je zobaczyc, zeby wykryc kolizje.</summary>
+    public async Task PoczekajNaTrasy()
+    {
+        for (int i = 0; i < 60 && Faza == Faza.Laczenie; i++) await Task.Delay(250);
+    }
+
+    private async Task Uruchom(Zlecenie z, bool wznowienie)
     {
         await _kolejka.WaitAsync();
         try
         {
-            if (_proces != null) return;
+            if (_proces != null || wznowienie && _zamierzony) return;   // rozlaczony, gdy wznowienie czekalo
             _zamierzony = false;
             Ostatnie = z;
             Stan = null;
@@ -214,18 +220,20 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
         finally { _kolejka.Release(); }
         dziennik(T($"Proces tunelu niespodziewanie się skończył. Łączę ponownie (próba {_probyPonowne} z 3).", $"The tunnel process ended unexpectedly. Reconnecting (attempt {_probyPonowne} of 3)."));
         await Task.Delay(2000 * _probyPonowne);
-        if (!_zamierzony) await Uruchom(Ostatnie!);
+        if (!_zamierzony) await Uruchom(Ostatnie!, true);
     }
 
     /// <summary>Co sekunde z zegara okna. Zawieszony tunel konczy sam i laczy od nowa.</summary>
     public void Tyknij()
     {
         if (Aktywny) Pomiar.Dodaj(Stan, Environment.TickCount64); else Pomiar.Wyczysc();
-        if (Usluga != null || Faza is not (Faza.Polaczony or Faza.NieOdpowiada)) return;   // w usludze pilnuje tego ona
+        if (Usluga != null || Faza is not (Faza.Laczenie or Faza.Polaczony or Faza.NieOdpowiada)) return;   // w usludze pilnuje tego ona
+        bool laczenie = Faza == Faza.Laczenie;   // szukanie adresu serwera moze trwac dlugo i bez meldunkow
         int c = Interlocked.Increment(ref _cisza);
-        if (c == CiszaPrzedAlarmem) Faza = Faza.NieOdpowiada;
-        if (c != 2 * CiszaPrzedAlarmem || _proces is not { } p) return;
-        dziennik(T("Tunel nie odpowiada od pół minuty, kończę go siłą i łączę od nowa.", "The tunnel has not responded for half a minute; killing it and connecting again."));
+        if (!laczenie && c == CiszaPrzedAlarmem) Faza = Faza.NieOdpowiada;
+        if (c != (laczenie ? CiszaPrzyLaczeniu : 2 * CiszaPrzedAlarmem) || _proces is not { } p) return;
+        dziennik(laczenie ? T("Łączenie utknęło, kończę je siłą i próbuję od nowa.", "Connecting is stuck; killing it and trying again.")
+            : T("Tunel nie odpowiada od pół minuty, kończę go siłą i łączę od nowa.", "The tunnel has not responded for half a minute; killing it and connecting again."));
         Task.Run(() => Ubijanie.Zabij(p.Id, 5000));   // dalej poprowadzi Zakonczony()
     }
 

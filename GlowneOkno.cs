@@ -112,7 +112,11 @@ internal sealed partial class GlowneOkno : Form
     {
         _ponawiajDo = Environment.TickCount64 + 10 * 60_000;
         _ponawiane.UnionWith(tunele);
-        foreach (TunelProces t in tunele) if (_ponawiane.Contains(t)) await Polacz(t, samo: true);   // w miedzyczasie mogl zdecydowac uzytkownik
+        foreach (TunelProces t in tunele) if (_ponawiane.Contains(t)) 
+            {
+                await Polacz(t, samo: true);   // w miedzyczasie mogl zdecydowac uzytkownik
+                await t.PoczekajNaTrasy();
+            }
     }
 
     private async void Zamykanie(object? nadawca, FormClosingEventArgs e)
@@ -192,13 +196,18 @@ internal sealed partial class GlowneOkno : Form
         return t;
     }
 
-    private void Zapisz()
+    /// <summary>False = zmiana jest tylko w pamieci i uzytkownik juz o tym wie.</summary>
+    private bool Zapisz()
     {
-        if (_koniec) return;
+        if (_koniec) return true;
         _porownajZUsluga = true;
         _magazyn.Tunele = [.. _tunele.Select(t => t.Profil)];
-        try { _magazyn.Zapisz(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Pytanie.Ostrzez(this, T("Nie udało się zapisać tuneli: ", "Could not save the tunnels: ") + e.Message); }
+        try { _magazyn.Zapisz(); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Pytanie.Ostrzez(this, T("Nie udało się zapisać zmian, więc znikną po zamknięciu programu. ", "The changes could not be saved, so they will be lost when the program closes. ") + e.Message);
+            return false;
+        }
     }
 
     private bool NazwaZajeta(string nazwa, Profil? poza) => _tunele.Any(t => t.Profil != poza && t.Profil.Nazwa.Equals(nazwa, StringComparison.OrdinalIgnoreCase));
@@ -277,8 +286,9 @@ internal sealed partial class GlowneOkno : Form
         Dziennik(T($"Zaimportowano tunele: {dodane}.", $"Tunnels imported: {dodane}."));
         if (dodane == 0) return;
         PokazCalaListe();
-        Zapisz();
+        bool zapisane = Zapisz();
         PokazGlowna(false);
+        if (!zapisane) return;   // komunikat nizej kaze usunac plik, a to jedyna trwala kopia
         Pytanie.Zadaj(this, T($"Zaimportowane tunele: {dodane}.\n\n", $"Tunnels imported: {dodane}.\n\n") + (wybrane.All(t => t.Kopia != null) ? T("Ten sam tunel włączaj tylko na jednym komputerze naraz.", "Use the same tunnel on only one computer at a time.")
             : T("Plik z eksportu zawiera klucze bez szyfrowania, więc po imporcie go usuń. Zanim połączysz tunel tutaj, wyłącz go w aplikacji WireGuard.", "The exported file contains unencrypted keys, so delete it after importing. Before connecting a tunnel here, turn it off in the WireGuard app.")), false, "OK");
     }
@@ -535,7 +545,11 @@ internal sealed partial class GlowneOkno : Form
             if (_tykniecia % 120 != 0) return;
         }
         _ponawiane.RemoveWhere(t => t.Widok == Widok.Polaczony && !t.Profil.PilnujeSieci);
-        foreach (TunelProces t in _ponawiane.Where(t => !t.Aktywny && SiecPozwala(t)).ToArray()) await Polacz(t, samo: true);
+        foreach (TunelProces t in _ponawiane.Where(t => !t.Aktywny && SiecPozwala(t)).ToArray())
+        {
+            await Polacz(t, samo: true);
+            await t.PoczekajNaTrasy();
+        }
     }
 
     /// <summary>

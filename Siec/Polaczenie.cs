@@ -29,15 +29,24 @@ public sealed class Polaczenie : IDisposable
     public Liczniki Liczniki => _tunel.Liczniki;
 
     /// <summary>Trwa do kilku sekund - wywolywac poza watkiem okna.</summary>
-    public Polaczenie(Konfiguracja cfg, Action<string> dziennik)
+    /// <param name="wireGuard">Indeks karty WireGuard z tego samego tunelu. Null = sam VXLAN, ktory moze isc dowolna droga.</param>
+    public Polaczenie(Konfiguracja cfg, Action<string> dziennik, int? wireGuard = null)
     {
         _dziennik = dziennik;
         _vtep = IPAddress.Parse(cfg.Vtep);
         _idKarty = InstalatorKarty.Znajdz()
             ?? throw new InvalidOperationException(T("Nie ma jeszcze karty VXLAN. Załóż ją w ustawieniach.", "There is no VXLAN adapter yet. Create it in Settings."));
 
-        Trasa trasa = SystemSieci.ZnajdzTrase(_vtep)
+        Trasa? droga = SystemSieci.ZnajdzTrase(_vtep);
+        for (int i = 0; i < 20 && !WlasciwaDroga(droga, wireGuard); i++)   // tuz po zalozeniu karty Windows moze jeszcze nie znac jej tras
+        {
+            Thread.Sleep(250);
+            droga = SystemSieci.ZnajdzTrase(_vtep);
+        }
+        Trasa trasa = droga
             ?? throw new InvalidOperationException(T($"Windows nie zna drogi do {_vtep}. Sprawdź, czy tunel WireGuard jest włączony.", $"Windows has no route to {_vtep}. Check that the WireGuard tunnel is on."));
+        if (!WlasciwaDroga(trasa, wireGuard))
+            throw new InvalidOperationException(T($"Adres routera {_vtep} nie prowadzi przez ten tunel WireGuard, tylko przez {trasa.Nazwa}. VXLAN poszedłby bez jego szyfrowania, więc nie łączę. Zaznacz w tunelu, żeby przez WireGuard szedł tylko VXLAN, albo dodaj ten adres do kierowanych w tunel.", $"The router address {_vtep} does not go through this WireGuard tunnel but through {trasa.Nazwa}. VXLAN would travel without its encryption, so it was not connected. Set the tunnel to send only VXLAN through WireGuard, or add this address to those sent through the tunnel."));
         _trasa = trasa;
         _nazwaDrogi = trasa.Nazwa;
         dziennik(T($"Droga do {_vtep}: {trasa.Nazwa} ({trasa.Opis}), mój adres {trasa.Droga.AdresLokalny}.", $"Route to {_vtep}: {trasa.Nazwa} ({trasa.Opis}), my address {trasa.Droga.AdresLokalny}."));
@@ -69,6 +78,8 @@ public sealed class Polaczenie : IDisposable
         _tunel = tunel;
         dziennik(T($"Tunel otwarty: VNI {cfg.Vni}, port {cfg.Port}, MTU karty {mtu}.", $"Tunnel open: VNI {cfg.Vni}, port {cfg.Port}, adapter MTU {mtu}."));
     }
+
+    internal static bool WlasciwaDroga(Trasa? t, int? wireGuard) => wireGuard == null || t?.Droga.IndeksInterfejsu == wireGuard;
 
     private int UstawKarte(int mtu)
     {

@@ -46,13 +46,16 @@ public static class InstalatorUslugi
     }
 
     /// <summary>Usluga z poprzedniej wersji programu. Starsza kopia okna niczego nie cofa.</summary>
-    public static bool Nieaktualna => Jest && Wersja(Plik) < Wersja(Environment.ProcessPath!);
+    public static bool Nieaktualna => Jest && Wersja(Environment.ProcessPath!) is var moja && Wersja(Plik) is var jej && (jej < moja || jej == moja && Directory.Exists(Stare));
+
+    /// <summary>Zostaje tylko po aktualizacji przerwanej w polowie, np. brakiem pradu.</summary>
+    private static string Stare => Path.Combine(Folder, "stare");
 
     public static void Zaloz(Action<string> dziennik)
     {
         if (ToJa) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
         bool byla = Jest;
-        string nowe = Path.Combine(Folder, "nowe"), stare = Path.Combine(Folder, "stare");
+        string nowe = Path.Combine(Folder, "nowe"), stare = Stare;
         try
         {
             Kopiuj(nowe);   // najpierw komplet plikow obok, zeby brak miejsca nie zatrzymal dzialajacej uslugi

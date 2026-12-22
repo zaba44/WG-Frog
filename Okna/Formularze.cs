@@ -36,7 +36,8 @@ internal sealed class StronaTunelu : Strona
         _nazwa.Wnetrze.MaxLength = 32;
         _start = new PoleWyboru(T("Łącz przy starcie programu", "Connect when the program starts"), _profil.LaczPrzyStarcie);
         _tekst = new Pole(_profil.MaWireGuard ? UkrywanieKluczy.Ukryj(_profil.Tekst, out _klucze) : "", 10, podpowiedz: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…");
-        _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => PokazKlucze(!_jawne)) { Visible = _profil.MaWireGuard };
+        _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => PokazKlucze(!_jawne));
+        _pokaz.Visible = _profil.MaWireGuard;
         _wlaczVxlan = new PoleWyboru(T("Dołącz VXLAN", "Add VXLAN"), _profil.Vxlan != null);
         _vtep = new Pole(v.Vtep);
         _vni = new Pole(v.Vni.ToString());
@@ -82,6 +83,7 @@ internal sealed class StronaTunelu : Strona
             do_.Wartosc = z.Wartosc;
         (s._klucze, s._jawne) = (_klucze, _jawne);
         s._pokaz.Ustaw(_jawne ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
+        s._pokaz.Visible = _klucze.Count > 0 || _jawne;
         s._wyjatek[(int)Wyjatek].Checked = true;
         (s._start.Checked, s._wlaczVxlan.Checked, s._tylko.Checked) = (_start.Checked, _wlaczVxlan.Checked, _tylko.Checked);
         return s;
@@ -89,7 +91,12 @@ internal sealed class StronaTunelu : Strona
 
     private string Tekst => UkrywanieKluczy.Przywroc(_tekst.Wartosc, _klucze);
 
-    public override void Zablokowano() { if (_jawne) PokazKlucze(false); }
+    /// <summary>Zawsze, bo klucz mogl zostac wklejony albo wczytany z pliku bez "Pokaż klucze".</summary>
+    public override void Zablokowano()
+    {
+        PokazKlucze(false);
+        _pokaz.Visible = _klucze.Count > 0;
+    }
 
     private void PokazKlucze(bool jawne)
     {

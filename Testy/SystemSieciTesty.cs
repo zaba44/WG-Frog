@@ -46,6 +46,16 @@ public class SystemSieciTesty
         Assert.Equal(wynik, Polaczenie.TaSamaSiec(IPAddress.Parse(a), IPAddress.Parse(b), prefiks));
 
     [Theory]
+    [InlineData(7, 7, true)]
+    [InlineData(3, 7, false)]      // trasa zwykla karta albo innym tunelem
+    [InlineData(3, null, true)]    // sam VXLAN, wybrany swiadomie
+    public void VXLAN_idzie_tylko_przez_wlasny_WireGuard(int karta, int? wireGuard, bool wolno)
+    {
+        Assert.Equal(wolno, Polaczenie.WlasciwaDroga(new Trasa(new Droga(IPAddress.Loopback, karta), "x", "WireGuard Tunnel", 1420), wireGuard));
+        Assert.Equal(wireGuard == null, Polaczenie.WlasciwaDroga(null, wireGuard));
+    }
+
+    [Theory]
     [InlineData("10.8.0.1", true)]
     [InlineData("172", false)]
     [InlineData("::1", false)]

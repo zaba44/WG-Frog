@@ -2,4 +2,4 @@ TAP-Windows6 9.27.0, (C) OpenVPN, licencja GNU GPL v2 (pliki COPYING i COPYRIGHT
 Pliki bez zmian, z paczki dist.win10.zip:
 https://github.com/OpenVPN/tap-windows6/releases/tag/9.27.0
 SHA-256 paczki: 36E2609B7CEEFEDCB978CE5C48CAF9E0E5AF83423717C4E2E3C1D7EBCA8F62A5
-Kod zrodlowy tej wersji: https://github.com/OpenVPN/tap-windows6/archive/refs/tags/9.27.0.zip
+Kod zrodlowy tej wersji lezy w folderze zrodla, pobrany z: https://github.com/OpenVPN/tap-windows6/archive/refs/tags/9.27.0.zip

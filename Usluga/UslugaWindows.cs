@@ -34,7 +34,8 @@ internal sealed class UslugaWindows : ServiceBase
         _praca.Wczytaj();
         NetworkChange.NetworkAddressChanged += (_, _) => _praca.ZmianaSieci();
         new Thread(Zegar) { IsBackground = true, Name = "Zegar" }.Start();
-        for (int i = 0; i < 2; i++) _ = Task.Run(() => Obsluguj(i == 0));
+        foreach (bool pierwszy in new[] { true, false })
+            _ = Task.Run(() => Obsluguj(() => NamedPipeServerStreamAcl.Create(Kanal, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, Uprawnienia()), _praca, pierwszy, _koniec.Token));
     }
 
     private void Zegar()
@@ -68,29 +69,32 @@ internal sealed class UslugaWindows : ServiceBase
         return u;
     }
 
-    private async Task Obsluguj(bool pierwszy)
+    internal static async Task Obsluguj(Func<NamedPipeServerStream> nowy, PracaUslugi praca, bool pierwszy, CancellationToken koniec)
     {
-        while (!_koniec.IsCancellationRequested)
+        while (!koniec.IsCancellationRequested)
         {
             try
             {
-                using NamedPipeServerStream p = NamedPipeServerStreamAcl.Create(Kanal, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, Uprawnienia());
-                await p.WaitForConnectionAsync(_koniec.Token);
-                await Odpowiedz(p, _praca);
+                using NamedPipeServerStream p = nowy();
+                await p.WaitForConnectionAsync(koniec);
+                await Odpowiedz(p, praca);
             }
-            catch (OperationCanceledException) { return; }
+            catch (OperationCanceledException) when (koniec.IsCancellationRequested) { return; }
+            catch (OperationCanceledException) { /* klient milczal, czekamy na nastepnego */ }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                if (pierwszy && e is UnauthorizedAccessException) _praca.Dziennik(T("BŁĄD: kanał usługi jest zajęty przez inny program: ", "ERROR: another program is using the service channel: ") + e.Message);
+                if (pierwszy && e is UnauthorizedAccessException) praca.Dziennik(T("BŁĄD: kanał usługi jest zajęty przez inny program: ", "ERROR: another program is using the service channel: ") + e.Message);
                 await Task.Delay(1000);
             }
-            catch (Exception e) { _praca.Dziennik(T("BŁĄD w kanale usługi: ", "ERROR in the service channel: ") + e.Message); await Task.Delay(1000); }
+            catch (Exception e) { praca.Dziennik(T("BŁĄD w kanale usługi: ", "ERROR in the service channel: ") + e.Message); await Task.Delay(1000); }
         }
     }
 
+    internal static int CzasKlienta = 10_000;   // testy skracaja
+
     internal static async Task Odpowiedz(Stream p, PracaUslugi praca)
     {
-        using var czas = new CancellationTokenSource(10_000);   // klient, ktory milczy, nie moze zajac kanalu
+        using var czas = new CancellationTokenSource(CzasKlienta);   // klient, ktory milczy, nie moze zajac kanalu
         string? linia = await CzytajLinie(p, czas.Token);
         if (linia == null) return;
         Odpowiedz o;
@@ -100,9 +104,12 @@ internal sealed class UslugaWindows : ServiceBase
             o = await Task.Run(() => praca.Wykonaj(r));
         }
         catch (Exception e) { o = new Odpowiedz { Blad = e is AggregateException a ? a.GetBaseException().Message : e.Message }; }
-        await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(o, JsonUslugi.Default.Odpowiedz) + "\n"));
-        await p.FlushAsync();
-        if (p is NamedPipeServerStream s) s.WaitForPipeDrain();
+        using var czasOdpowiedzi = new CancellationTokenSource(CzasKlienta);
+        await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(o, JsonUslugi.Default.Odpowiedz) + "\n"), czasOdpowiedzi.Token);
+        await p.FlushAsync(czasOdpowiedzi.Token);
+        if (p is not NamedPipeServerStream s) return;
+        try { await Task.Run(s.WaitForPipeDrain).WaitAsync(czasOdpowiedzi.Token); }
+        catch (OperationCanceledException) { s.Disconnect(); }   // klient nie odebral odpowiedzi
     }
 
     private static async Task<string?> CzytajLinie(Stream p, CancellationToken stop)

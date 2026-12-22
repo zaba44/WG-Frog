@@ -24,6 +24,9 @@ partial class GlowneOkno
     private long _porownajOd;
     private string _odmowaUslugi = "";
 
+    /// <summary>Plik tuneli przyniesiono z innego komputera, wiec zgoda na oddanie kluczy usludze nie dotyczyla tego.</summary>
+    private bool _obcyPlik;
+
     /// <summary>Tunele w usludze, ktorych nie ma na tej liscie: dodane z innej kopii programu albo przez innego uzytkownika.</summary>
     private string[] _obceWUsludze = [];
 
@@ -41,6 +44,7 @@ partial class GlowneOkno
     private async Task PolaczZUsluga()
     {
         _uslugaJest = JestUsluga();
+        _obcyPlik = Sejf is { Obcy: true };
         foreach (TunelProces t in _tunele.Where(t => t.Profil.PrzedLogowaniem))
         {
             if (_uslugaJest) { t.Usluga = _usluga; continue; }
@@ -76,6 +80,15 @@ partial class GlowneOkno
             _ciszaUslugi = 0;
             foreach (string l in o.Dziennik) _linie.Add(T($"{(l.Length > 19 ? l[11..19] : "")}  [usługa] {(l.Length > 21 ? l[21..] : l)}", $"{(l.Length > 19 ? l[11..19] : "")}  [service] {(l.Length > 21 ? l[21..] : l)}"));   // plik ma wlasny, wiec do WG-Frog.log juz nie trafia
             foreach (TunelProces t in _tunele.Where(t => t.Usluga != null)) if (o.Tunele.Find(s => s.Id == t.Profil.Id) is { } s) t.Przyjmij(s, pytano);
+            if (_obcyPlik)
+            {
+                _obcyPlik = false;
+                foreach (TunelProces t in _tunele.Where(t => t.Usluga != null && !o.Tunele.Any(s => s.Id == t.Profil.Id)))
+                {
+                    OddanyZUslugi(t);
+                    Dziennik(T($"[{t.Profil.Nazwa}] Usługa na tym komputerze nie ma tego tunelu. Jeśli ma się łączyć przed zalogowaniem także tutaj, zaznacz to ponownie.", $"[{t.Profil.Nazwa}] The service on this computer does not have this tunnel. If it should connect before sign-in here too, turn that on again."));
+                }
+            }
             _obceWUsludze = [.. o.Tunele.Where(s => !_tunele.Any(t => t.Usluga != null && t.Profil.Id == s.Id)).Select(s => s.Nazwa)];
             if (!_porownajZUsluga || pytano < _porownajOd || _przekazuje || Sejf is { Otwarty: false }) return;
             _porownajZUsluga = false;
@@ -156,12 +169,27 @@ partial class GlowneOkno
         if (dzialal)
         {
             await Rozlacz(t, false);
-            if (Ubijanie.KartaDziala(t.Karta)) throw new InvalidOperationException(T($"Tunelu „{p.Nazwa}” nie da się rozłączyć, trzyma go sterownik. Pomoże restart komputera.", $"The tunnel “{p.Nazwa}” cannot be disconnected because the driver is holding it. Restarting the computer will help."));
+            if (Ubijanie.KartaDziala(t.Karta))
+            {
+                await CofnijOddanie(p);
+                throw new InvalidOperationException(T($"Tunelu „{p.Nazwa}” nie da się rozłączyć, trzyma go sterownik. Pomoże restart komputera.", $"The tunnel “{p.Nazwa}” cannot be disconnected because the driver is holding it. Restarting the computer will help."));
+            }
         }
         (t.Usluga, p.PrzedLogowaniem) = (_usluga, true);
         _ponawiane.Remove(t);
-        Zapisz();
+        if (!Zapisz())
+        {
+            OddanyZUslugi(t);
+            await CofnijOddanie(p);
+        }
         return dzialal;
+    }
+
+    /// <summary>Bez tego usluga polaczylaby po restarcie tunel, ktory okno uwaza za swoj.</summary>
+    private async Task CofnijOddanie(Profil p)
+    {
+        try { await _usluga.Usun(p.Id); }
+        catch (InvalidOperationException e) { Dziennik(T($"[{p.Nazwa}] UWAGA: kopia tunelu została w usłudze: {e.Message}", $"[{p.Nazwa}] WARNING: a copy of the tunnel was left in the service: {e.Message}")); }
     }
 
     /// <summary>True = tunel dzialal. Odmowa PIN-u zostawia go w usludze.</summary>
@@ -169,10 +197,10 @@ partial class GlowneOkno
     {
         if (!WolnoZmieniac() || MozeDzialac(t) && !WolnoRozlaczyc(t)) return false;
         bool dzialal = t.Aktywny;
-        await _usluga.Usun(t.Profil.Id);
+        Odpowiedz o = await _usluga.Usun(t.Profil.Id);
         OddanyZUslugi(t);
         Zapisz();
-        if (_obceWUsludze.Length == 0 && !_tunele.Any(x => x.Usluga != null)) await UsunUsluge();
+        if (o.Tunele.Count == 0 && !_tunele.Any(x => x.Usluga != null)) await UsunUsluge();
         return dzialal;
     }
 

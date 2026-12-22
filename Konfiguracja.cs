@@ -175,9 +175,7 @@ public sealed class Magazyn
 
     public void Zapisz()
     {
-        string plik = Sejf != null ? PlikSejfu : Nowy, tmp = plik + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json.Default.Magazyn));
-        File.Move(tmp, plik, true);
+        ZapisPliku.Calosc(Sejf != null ? PlikSejfu : Nowy, JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.Magazyn));
     }
 
     /// <summary>

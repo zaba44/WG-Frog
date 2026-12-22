@@ -49,6 +49,25 @@ public sealed class SejfTesty : IDisposable
     private static void MaWszystkie(Magazyn m, int ile) => Assert.Equal(Enumerable.Range(1, ile).Select(Conf), m.Tunele.Select(p => p.Tekst));
 
     [Fact]
+    public void Podmieniona_koperta_hasla_nie_odblokuje_programu()
+    {
+        ZTunelami(1).Przeszyfruj(Sejf.Nowy(Haslo, new Zasady(), false, Malo));
+        Sejf obcy = Sejf.Nowy("haslo wlamywacza", new Zasady(), false, Malo), s = Wczytaj().Sejf!;
+        (s.Sol, s.PodHaslem) = (obcy.Sol, obcy.PodHaslem);
+        Assert.False(s.OtworzHaslem("haslo wlamywacza"));
+    }
+
+    [Fact]
+    public void Nieudany_eksport_zostawia_poprzednia_kopie()
+    {
+        string plik = Path.Combine(_folder, "kopia.wgfrog");
+        ZapisPliku.Calosc(plik, [1]);
+        using (File.Open(plik, FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.ThrowsAny<Exception>(() => ZapisPliku.Calosc(plik, [2]));
+        Assert.Equal([1], File.ReadAllBytes(plik));
+        Assert.False(File.Exists(plik + ".tmp"));
+    }
+
+    [Fact]
     public void Haslo_nic_nie_zmienia_na_tym_samym_koncie()
     {
         Magazyn m = ZTunelami(51);
