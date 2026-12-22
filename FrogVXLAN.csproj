@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>WG-Frog</AssemblyName>
+    <!-- Widoczna nazwa to WG-Frog. Nazwy wewnetrzne (przestrzen nazw, karta VXLAN, ziarno GUID) zostaja, bo zaleza od nich istniejace karty. -->
+    <RootNamespace>FrogVXLAN</RootNamespace>
+    <NeutralLanguage>pl-PL</NeutralLanguage>
+    <SatelliteResourceLanguages>pl-PL</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- Testy maja wlasny projekt, a output to gotowe programy - nic z tego nie wchodzi do kompilacji. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Testy\**;output\**;projekt-wygladu\**;prywatne\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Product>WG-Frog</Product>
+    <Authors>Dominik Żabiński</Authors>
+    <Company>Dominik Żabiński</Company>
+    <Copyright>© 2026 Dominik Żabiński</Copyright>
+    <Description>Klient WireGuard dla Windows z VXLAN-em jako dodatkiem</Description>
+    <Version>0.8.0</Version>
+    <FileVersion>0.8.0.0</FileVersion>
+    <AssemblyVersion>0.8.0.0</AssemblyVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="Exists('app.ico')">
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!--
+    Formaty jezykowe z NLS systemu Windows zamiast ICU. WinPE ma icu.dll bez pelnych danych - z ICU .NET pada przy starcie
+    (kod 0xC0000409). NLS jest w kazdym Windows, polskie daty i liczby zostaja bez zmian.
+  -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Pomoc\*.md" WithCulture="false" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Grafika\zaba.png" LogicalName="zaba.png" />
+    <EmbeddedResource Include="Grafika\zasobnik\*.png" LogicalName="%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="FrogVXLAN.Testy" />
+  </ItemGroup>
+
+  <!-- Sterownik TAP to osobne pliki obok exe (licencja GPL v2), nie czesc programu. -->
+  <ItemGroup>
+    <None Include="sterownik\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+</Project>

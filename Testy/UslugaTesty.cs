@@ -1,0 +1,205 @@
+// © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using FrogVXLAN.Procesy;
+using FrogVXLAN.Usluga;
+using Xunit;
+
+namespace FrogVXLAN.Testy;
+
+public sealed class UslugaTesty : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("wgfrog").FullName;
+    public void Dispose() => Directory.Delete(_folder, true);
+
+    private DateTime _start = DateTime.UtcNow;
+    private static readonly string Klucz = Convert.ToBase64String(new byte[32]);
+    private static WpisUslugi Wpis(string nazwa, int nr) => new()
+    {
+        Id = new Guid(nr, 0, 0, new byte[8]), Nazwa = nazwa,
+        Tekst = $"[Interface]\r\nPrivateKey = {Klucz}\r\nAddress = 10.8.{nr}.2/32\r\n[Peer]\r\nPublicKey = {Klucz}\r\nAllowedIPs = 10.8.{nr}.0/24\r\nEndpoint = 127.0.0.1:9\r\n",
+    };
+
+    /// <summary>Laczenie udaje samo ustawienie fazy, wiec nie powstaja prawdziwe karty.</summary>
+    private PracaUslugi Praca(List<string> polaczone, Func<Profil, Zlecenie>? plan = null) => new(_folder)
+    {
+        Planuj = (p, _, _) => plan?.Invoke(p) ?? new Zlecenie { Nazwa = p.Nazwa, Trasy = ["10.8.0.0/24"] },
+        StartWindows = () => _start,
+        Laczenie = (t, z) => { polaczone.Add(t.Profil.Nazwa); (t.Ostatnie, t.Faza) = (z, Faza.Polaczony); return Task.CompletedTask; },
+    };
+
+    private static void Czekaj(Func<bool> co) => Assert.True(SpinWait.SpinUntil(co, 5000));
+
+    [Fact]
+    public void Laczy_po_starcie_a_reczne_rozlaczenie_trwa_do_nastepnego()
+    {
+        List<string> polaczone = [];
+        PracaUslugi a = Praca(polaczone);
+        a.Wczytaj();
+        a.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("biuro", 1) });
+        a.Tyknij();
+        Thread.Sleep(50);
+        Assert.Empty(polaczone);                                                  // samo oddanie usludze jeszcze nie laczy
+        Assert.DoesNotContain("biuro", Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(_folder, "tunele.dat"))));
+
+        _start += TimeSpan.FromHours(1);
+        PracaUslugi b = Praca(polaczone);                                         // "restart Windows"
+        b.Wczytaj();
+        b.Tyknij();
+        Czekaj(() => polaczone.Count == 1);
+        StanWUsludze s = b.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single();
+        Assert.Equal((Faza.Polaczony, Wpis("biuro", 1).Skrot()), (s.Faza, s.Skrot));
+
+        Assert.Equal(Faza.Rozlaczony, b.Wykonaj(new Rozkaz { Co = Rozkaz.Rozlacz, Id = s.Id }).Tunele.Single().Faza);
+        b.ZmianaSieci();
+        Thread.Sleep(50);
+        b.Tyknij();
+        Thread.Sleep(50);
+        Assert.Single(polaczone);
+        PracaUslugi c = Praca(polaczone);                                         // sama usluga od nowa, np. po aktualizacji
+        c.Wczytaj();
+        c.Tyknij();
+        Thread.Sleep(50);
+        Assert.Single(polaczone);
+        c.Wylogowanie();
+        Thread.Sleep(2100);
+        c.Tyknij();
+        Czekaj(() => polaczone.Count == 2);
+    }
+
+    [Fact]
+    public void Nierozstrzygnieta_kolizja_czeka_na_uzytkownika()
+    {
+        List<string> polaczone = [];
+        Praca(polaczone).Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("biuro", 1), Sila = true });
+        PracaUslugi p = Praca(polaczone, _ => throw new NierozstrzygnietaKolizja("10.8.1.0/24: zajęta."));
+        p.Wczytaj();
+        p.Tyknij();
+        Czekaj(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele[0].Faza == Faza.Blad);
+        Assert.Contains("zajęta", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele[0].Blad);
+        // Okno podaje wybor, ale konfiguracja zostaje ta z uslugi.
+        var obce = new Zlecenie { Nazwa = "podstawiona", WireGuard = "inna", Trasy = ["10.8.1.7/32"] };
+        Odpowiedz o = p.Wykonaj(new Rozkaz { Co = Rozkaz.Polacz, Id = Wpis("", 1).Id, Zlecenie = obce });
+        Assert.Equal((Faza.Polaczony, "10.8.1.7/32"), (o.Tunele[0].Faza, o.Tunele[0].Trasy.Single()));
+        Assert.Equal(("biuro", Wpis("biuro", 1).Tekst), (obce.Nazwa, obce.WireGuard));
+    }
+
+    [Fact]
+    public void Zmienia_i_usuwa_tunele()
+    {
+        PracaUslugi p = Praca([]);
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("b", 2) });
+        Assert.Throws<InvalidOperationException>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("A", 3) }));        // karta nazywa sie jak tunel
+        Assert.Throws<InvalidOperationException>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = new WpisUslugi { Nazwa = "x", Tekst = "bzdura" } }));
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("nowa", 1) });
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 2).Id });
+        PracaUslugi n = Praca([]);
+        n.Wczytaj();
+        Assert.Equal(["nowa"], n.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Select(t => t.Nazwa));
+    }
+
+    [Fact]
+    public void Nieudany_zapis_niczego_nie_zmienia()
+    {
+        PracaUslugi p = Praca([]);
+        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
+        Directory.CreateDirectory(Path.Combine(_folder, "tunele.dat.tmp"));
+        for (int i = 0; i < 2; i++) Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("b", 1) }));   // ponowienie nie moze udawac sukcesu
+        Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
+        Assert.Equal("a", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single().Nazwa);
+    }
+
+    [Fact]
+    public async Task Kanal_przenosi_polecenia_i_bledy()
+    {
+        PracaUslugi p = Praca([]);
+        string nazwa = "wgfrog-test-" + Guid.NewGuid().ToString("N");
+        async Task<Odpowiedz> Przez(string linia)
+        {
+            using var s = new NamedPipeServerStream(nazwa, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            Task serwer = Task.Run(async () => { await s.WaitForConnectionAsync(); await UslugaWindows.Odpowiedz(s, p); });
+            using var k = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await k.ConnectAsync(5000);
+            await k.WriteAsync(Encoding.UTF8.GetBytes(linia + "\n"));
+            string odp = (await new StreamReader(k, Encoding.UTF8).ReadLineAsync())!;
+            await serwer;
+            return JsonSerializer.Deserialize(odp, JsonUslugi.Default.Odpowiedz)!;
+        }
+        WpisUslugi duzy = Wpis("łódź", 1);
+        duzy.Tekst += "# " + new string('x', 20_000) + "\r\n";                     // wiecej niz jeden odczyt
+        Assert.Null((await Przez(JsonSerializer.Serialize(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = duzy }, JsonUslugi.Default.Rozkaz))).Blad);
+        Assert.Equal("łódź", (await Przez("""{"Co":"stan"}""")).Tunele.Single().Nazwa);
+        Assert.Contains("nie zna polecenia", (await Przez("""{"Co":"nowosc"}""")).Blad);
+        Assert.NotNull((await Przez("to nie json")).Blad);
+    }
+
+    [Fact]
+    public void Dostep_maja_tylko_system_i_administratorzy()
+    {
+        string[] wolno = ["S-1-5-18", "S-1-5-32-544"];
+        DirectorySecurity f = InstalatorUslugi.TylkoSystem();
+        Assert.True(f.AreAccessRulesProtected);
+        Assert.Equal(wolno, f.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
+        var k = UslugaWindows.Uprawnienia().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
+        Assert.Equal(wolno, k.Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
+        Assert.Equal("S-1-5-2", k.Single(r => r.AccessControlType == AccessControlType.Deny).IdentityReference.Value);   // dostep przez siec
+        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), InstalatorUslugi.Plik);
+    }
+
+    [Fact]
+    public async Task Tunel_w_oknie_pokazuje_stan_uslugi()
+    {
+        List<string> polecenia = [];
+        var usluga = new KlientUslugi { Zamiast = r => { polecenia.Add(r.Co); return r.Co == Rozkaz.Polacz && polecenia.Count > 2 ? throw new InvalidOperationException("odmowa") : Task.FromResult(new Odpowiedz()); } };
+        var t = new TunelProces(Wpis("biuro", 1).NaProfil(), _ => { }) { Usluga = usluga };
+        long przed = Environment.TickCount64;
+        await Task.Delay(40);
+        await t.Polacz(new Zlecenie());
+        Assert.Equal(Faza.Laczenie, t.Faza);
+        t.Przyjmij(new StanWUsludze { Faza = Faza.Rozlaczony }, przed);             // odpowiedz sprzed polecenia
+        Assert.Equal(Faza.Laczenie, t.Faza);
+        await Task.Delay(40);
+        t.Przyjmij(new StanWUsludze { Faza = Faza.Polaczony, OdUtc = DateTime.UtcNow, Stan = new StanTunelu { Uzgodnienie = 3 }, Trasy = ["10.8.1.0/24"] }, Environment.TickCount64);
+        Assert.Equal(Widok.Polaczony, t.Widok);
+        Assert.Equal("10.8.1.0/24", t.Ostatnie!.Trasy.Single());
+        await t.Rozlacz(false);
+        Assert.Equal(Faza.Rozlaczony, t.Faza);
+        await t.Polacz(new Zlecenie());
+        Assert.Equal((Faza.Blad, "odmowa"), (t.Faza, t.Blad));
+        Assert.Equal([Rozkaz.Polacz, Rozkaz.Rozlacz, Rozkaz.Polacz], polecenia);
+    }
+
+    [Fact]
+    public void Nieudana_aktualizacja_przywraca_poprzednie_pliki()
+    {
+        string f = Path.Combine(Path.GetTempPath(), "wgfrog-" + Guid.NewGuid().ToString("N")), nowe = Path.Combine(f, "nowe"), stare = Path.Combine(f, "stare");
+        string Exe(string w) => Path.Combine(w, "a.exe");
+        string Dll(string w) => Path.Combine(w, "sterownik", "b.dll");
+        void Zapisz(string w, string tresc)
+        {
+            Directory.CreateDirectory(Path.Combine(w, "sterownik"));
+            File.WriteAllText(Exe(w), tresc);
+            File.WriteAllText(Dll(w), tresc);
+        }
+        try
+        {
+            Zapisz(f, "1");
+            Zapisz(nowe, "2");
+            using (File.Open(Dll(f), FileMode.Open, FileAccess.Read, FileShare.Read))   // antywirus trzyma jeden plik
+                Assert.ThrowsAny<Exception>(() => InstalatorUslugi.Podmien(nowe, stare));
+            InstalatorUslugi.Przywroc(stare);
+            Assert.Equal(("1", "1"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
+            Zapisz(nowe, "3");
+            InstalatorUslugi.Podmien(nowe, stare);
+            Assert.Equal(("3", "3"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
+            InstalatorUslugi.Przywroc(stare);
+            Assert.Equal(("1", "1"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
+            Assert.False(Directory.Exists(stare) || Directory.Exists(nowe));
+        }
+        finally { Directory.Delete(f, true); }
+    }
+}

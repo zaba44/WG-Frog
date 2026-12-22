@@ -1,0 +1,130 @@
+# WG-Frog: pomoc
+
+[English](pomoc.en.md)
+
+WG-Frog łączy komputer z serwerami WireGuard. Może trzymać kilka tuneli naraz i do jednego z nich dołączyć VXLAN. Aplikacja WireGuard nie jest mu potrzebna, ale może działać obok.
+
+## Pierwsze kroki
+
+Kliknij **Dodaj** i wklej konfigurację WireGuard albo wczytaj ją z pliku .conf. Potem kliknij **Połącz**.
+
+### Tunele z aplikacji WireGuard
+
+1. W aplikacji WireGuard kliknij strzałkę obok „Dodaj tunel” i wybierz eksport wszystkich tuneli do pliku .zip.
+2. W WG-Frog kliknij **Import…**, **Wybierz plik…** i wskaż ten plik.
+3. Zaznacz tunele do dodania i kliknij **Importuj**.
+4. Usuń plik z eksportu, bo zawiera klucze bez szyfrowania.
+
+Ten sam tunel włączaj tylko w jednym programie i na jednym komputerze naraz. Dwa z tym samym kluczem rozłączają się nawzajem.
+
+### Nowa wersja programu
+
+Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają. Folder `sterownik` musi leżeć obok programu.
+
+## Lista i stany
+
+- **Połączony**: serwer odpowiedział w ciągu ostatnich 3 minut.
+- **Łączę…**: karta jest gotowa, program czeka na pierwszą odpowiedź.
+- **Bezczynny**: nic nie płynie. To normalne, tunel ożyje przy pierwszym ruchu.
+- **Serwer nie odpowiada**: dane wychodzą, nic nie wraca. Sprawdź internet, adres serwera i klucze.
+- **Sieci się pokrywają**: tunel działa, ale te same adresy ma też inne połączenie. Pomoże przycisk **Rozwiąż**.
+- **Zawiesił się, łączę ponownie**: program sam kończy ten tunel i łączy go od nowa.
+
+Włączone tunele są na górze listy. Kliknięcie w pasek pod nagłówkiem zostawia na liście tylko włączone. Gwiazdka dodaje tunel do ulubionych.
+
+Prawy przycisk myszy na tunelu otwiera menu: połączenie, zmiana, zapis do pliku .conf, kopiowanie konfiguracji i usunięcie.
+
+## Ikona i start
+
+Krzyżyk chowa okno do ikony przy zegarze, a tunele działają dalej. Lewy przycisk myszy na ikonie otwiera okno, prawy pokazuje tunele z przełącznikami. Program zamyka przycisk **Zakończ**.
+
+Kolorowa ikona znaczy, że jakiś tunel pracuje, szara, że żaden, a wykrzyknik to problem. Windows 11 chowa nowe ikony pod strzałką ^ obok zegara. Możesz ją stamtąd przeciągnąć na pasek.
+
+### Łączenie po zalogowaniu
+
+W **Ustawieniach** włącz **Uruchamiaj po zalogowaniu do Windows**, a przy tunelu zaznacz **Łącz przy starcie**. Jeśli przenosisz folder programu, wyłącz i włącz tę opcję jeszcze raz.
+
+## Przed zalogowaniem
+
+Zaznacz przy tunelu **Przed zalogowaniem**. Program założy usługę Windows, która łączy ten tunel zaraz po starcie komputera. Tunel działa też po wylogowaniu i po zamknięciu okna.
+
+- Ręczne rozłączenie trwa do wylogowania albo restartu Windows. Potem usługa łączy tunel znowu.
+- Bez internetu usługa próbuje dalej, co 20 sekund i po każdej zmianie sieci.
+- Kopię klucza takiego tunelu odczyta sam komputer, bez Twojego hasła i PIN-u. Dostęp do niej mają tylko administratorzy.
+- Przy **Zakończ** wybierasz, czy zamknąć tylko program, czy zatrzymać też usługę. Zatrzymana rusza znowu z programem albo z komputerem.
+- Po podmianie WG-Frog.exe usługa zaktualizuje się sama przy pierwszym uruchomieniu programu. Jej tunele rozłączą się wtedy na kilka sekund.
+- Usługa znika po odznaczeniu ostatniego tunelu albo po kliknięciu **Usuń usługę…** w Ustawieniach. Zrób to, zanim skasujesz folder programu.
+
+## Zaufane sieci
+
+W firmie tunel do firmy jest zbędny. Program może go tam sam rozłączać, a wszędzie indziej łączyć.
+
+1. Będąc na miejscu, zaznacz przy tunelu **Łącz przy starcie** albo **Przed zalogowaniem** i kliknij **Zaufane sieci…**.
+2. Wpisz nazwę, kliknij **Zapamiętaj tę sieć**, a potem **Zapisz**.
+
+- Sieć jest rozpoznawana po numerze MAC i adresie routera, tak samo po kablu i po Wi-Fi. Po wymianie routera zapamiętaj ją od nowa.
+- Rozpoznawanie po samej nazwie Wi-Fi to dodatek. Nowszy Windows podaje ją tylko z włączoną Lokalizacją.
+- Ręczne połączenie albo rozłączenie obowiązuje do wejścia do zaufanej sieci albo wyjścia z niej.
+- MAC routera i nazwę Wi-Fi da się podrobić. Nie używaj tego przy tunelu, który ma chronić ruch w obcych sieciach.
+
+## Kłopoty
+
+### Sieci się pokrywają
+
+Przed połączeniem program porównuje sieci tunelu z siecią lokalną i innymi tunelami. Gdy coś na siebie nachodzi, możesz:
+
+- puścić nowym tunelem tylko wybrane adresy,
+- rozłączyć drugi tunel,
+- połączyć mimo to albo skierować w tunel całą sieć.
+
+Gdy tunel łączy się sam, program używa poprzedniego wyboru. Bez niego nie łączy i pokazuje powiadomienie.
+
+### Tunel się zawiesił
+
+Każdy tunel to osobny proces. Gdy przestanie odpowiadać, program po pół minuty sam łączy go od nowa. W **Ustawieniach** są przyciski, które kończą tunel od razu. Gdy zawiesi się samo okno, uruchom program drugi raz. Zaproponuje zakończenie poprzedniego.
+
+### Dziennik
+
+Szczegóły i dziennik otworzysz pod opisem tunelu. Jest też w pliku WG-Frog.log obok programu, a dziennik usługi w `C:\Program Files\WG-Frog\dane`. Nie ma w nich kluczy, ale są nazwy tuneli i adresy.
+
+## VXLAN i MikroTik
+
+VXLAN przenosi przez tunel całą sieć lokalną, razem z DHCP. Potrzebny jest router, który to obsługuje, na przykład MikroTik z RouterOS 7.
+
+1. W oknie tunelu zaznacz **Dołącz VXLAN**.
+2. Podaj adres routera w tunelu, VNI oraz nazwy mostu i interfejsu WireGuard na routerze. Zapisz.
+3. Kliknij **MikroTik…** pod rysunkiem drogi. Dostaniesz polecenia do wklejenia i takie, które je cofają.
+
+- VXLAN działa w jednym tunelu naraz, bo używa jednej karty sieciowej.
+- Karty FrogVXLAN nie łącz mostkiem z kartą Ethernet w Windows. Może powstać pętla w sieci.
+- VXLAN bez WireGuarda nie jest szyfrowany.
+
+## Zabezpieczenia
+
+Klucze są zaszyfrowane dla Twojego konta Windows. Na innym komputerze albo po ponownej instalacji Windows takich tuneli nie da się odczytać. Są na to dwa sposoby:
+
+- **Hasło główne** (Ustawienia, Zabezpieczenia): na nowy komputer kopiujesz folder programu i raz podajesz hasło.
+- **Eksport…** pod listą: zapisuje tunele do pliku .wgfrog z hasłem albo do .zip z plikami .conf bez szyfrowania.
+
+Hasła nie da się odzyskać. Bez niego nie otworzysz tuneli na innym komputerze ani po ponownej instalacji Windows.
+
+Po ustawieniu hasła możesz dodać PIN i wybrać, kiedy program ma o niego pytać. Po 5 błędnych próbach działa już tylko hasło.
+
+- PIN zatrzymuje osobę, która usiądzie do odblokowanego komputera. Nie zatrzyma innego programu działającego na Twoim koncie.
+- **Pytaj o hasło główne po każdym uruchomieniu programu** sprawia, że samo konto Windows nie wystarczy do otwarcia pliku z tunelami.
+- Nazwy tuneli, ustawienia VXLAN i dziennik są zawsze otwartym tekstem.
+
+## Co zmienia w Windows
+
+- Karty tuneli `Frog-nazwa`, które znikają po rozłączeniu razem z adresami, trasami i DNS.
+- Karta FrogVXLAN, jeśli używasz VXLAN-u. Usuwa ją przycisk w **Ustawieniach**.
+- Sterowniki WireGuard i TAP-Windows6.
+- Reguły zapory „FrogVXLAN (…)”, tylko dla tego programu, na czas działania okna albo usługi.
+- Zadanie „WG-Frog - start z Windows” w Harmonogramie, jeśli włączysz start po zalogowaniu.
+- Usługa WG-Frog i folder w Program Files, jeśli jakiś tunel łączy się przed zalogowaniem.
+
+Obok programu powstają pliki WG-Frog-tunele.json albo WG-Frog-sejf.json oraz WG-Frog.log.
+
+Tunel z całym internetem (0.0.0.0/0, a dla IPv6 także ::/0) działa, ale po jego rozłączeniu ruch idzie zwykłą drogą. Program nie ma blokady takiego ruchu.
+
+Program można uruchomić z parametrem `--connect nazwa` i od razu połączyć wskazane tunele.

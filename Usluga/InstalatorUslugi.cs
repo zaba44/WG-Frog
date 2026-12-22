@@ -1,0 +1,220 @@
+// © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.ServiceProcess;
+using FrogVXLAN.Procesy;
+using FrogVXLAN.Siec;
+using Microsoft.Win32;
+
+namespace FrogVXLAN.Usluga;
+
+/// <summary>
+/// Zaklada, aktualizuje i usuwa usluge. Usluga dziala jako system, wiec jej pliki leza w Program Files: gdyby byly w folderze
+/// uzytkownika, kazdy jego program moglby je podmienic i dostac pelne prawa do komputera.
+/// </summary>
+public static class InstalatorUslugi
+{
+    public const string Nazwa = "WG-Frog";
+    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WG-Frog");
+    public static string Plik => Path.Combine(Folder, "WG-Frog.exe");
+
+    /// <summary>Tunele i dziennik uslugi. Klucze otworzy kazde konto tego komputera, wiec broni ich dostep do folderu.</summary>
+    public static string Dane => Path.Combine(Folder, "dane");
+
+    /// <summary>Czy ten proces to usluga albo jej tunel.</summary>
+    public static bool ToJa => string.Equals(Environment.ProcessPath, Plik, StringComparison.OrdinalIgnoreCase);
+
+    public static bool Jest
+    {
+        get
+        {
+            using RegistryKey? k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + Nazwa);
+            return k != null && k.GetValue("DeleteFlag") == null;
+        }
+    }
+
+    public static Version Wersja(string plik)
+    {
+        try
+        {
+            FileVersionInfo v = FileVersionInfo.GetVersionInfo(plik);
+            return new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart);
+        }
+        catch (FileNotFoundException) { return new Version(0, 0, 0); }
+    }
+
+    /// <summary>Usluga z poprzedniej wersji programu. Starsza kopia okna niczego nie cofa.</summary>
+    public static bool Nieaktualna => Jest && Wersja(Plik) < Wersja(Environment.ProcessPath!);
+
+    public static void Zaloz(Action<string> dziennik)
+    {
+        if (ToJa) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
+        bool byla = Jest;
+        string nowe = Path.Combine(Folder, "nowe"), stare = Path.Combine(Folder, "stare");
+        try
+        {
+            Kopiuj(nowe);   // najpierw komplet plikow obok, zeby brak miejsca nie zatrzymal dzialajacej uslugi
+            if (byla) Zatrzymaj();
+            Przywroc(stare);        // poprzednia aktualizacja przerwana w polowie, np. brakiem pradu
+            Podmien(nowe, stare);
+            Zarejestruj();
+            Uruchom();
+        }
+        catch
+        {
+            try
+            {
+                if (!byla) Usun(_ => { });
+                else
+                {
+                    if (Directory.Exists(stare)) Zatrzymaj();
+                    Przywroc(stare);
+                    Uruchom();
+                }
+            }
+            catch (Exception e) { dziennik(T("UWAGA: po nieudanej zmianie usługa nie działa: ", "WARNING: after a failed change the service is not running: ") + e.Message); }
+            throw;
+        }
+        try { if (Directory.Exists(stare)) Directory.Delete(stare, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { dziennik(e.Message); }
+        dziennik(T($"Usługa WG-Frog {Wersja(Plik)} działa.", $"WG-Frog service {Wersja(Plik)} is running."));
+    }
+
+    /// <summary>Poprzednie pliki czekaja obok, az nowa wersja ruszy. Bez tego blad w polowie zostawilby mieszanine dwoch wersji.</summary>
+    internal static void Podmien(string nowe, string stare)
+    {
+        string folder = Path.GetDirectoryName(nowe)!;
+        string[] pliki = [.. Directory.GetFiles(nowe, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(nowe, p))];
+        foreach (string p in pliki.Where(p => File.Exists(Path.Combine(folder, p)))) Przenies(Path.Combine(folder, p), Path.Combine(stare, p));
+        foreach (string p in pliki) Przenies(Path.Combine(nowe, p), Path.Combine(folder, p));
+        Directory.Delete(nowe, true);
+    }
+
+    internal static void Przywroc(string stare)
+    {
+        if (!Directory.Exists(stare)) return;
+        foreach (string p in Directory.GetFiles(stare, "*", SearchOption.AllDirectories)) Przenies(p, Path.Combine(Path.GetDirectoryName(stare)!, Path.GetRelativePath(stare, p)));
+        Directory.Delete(stare, true);
+    }
+
+    private static void Przenies(string plik, string cel)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(cel)!);
+        File.Move(plik, cel, true);
+    }
+
+    private static void Zarejestruj()
+    {
+        if (!Jest)
+        {
+            Sc("create", Nazwa, "binPath=", $"\"{Plik}\" {UslugaWindows.Argument}", "start=", "auto", "depend=", "Nsi/Tcpip", "DisplayName=", "WG-Frog");
+            Sc("description", Nazwa, T("Łączy wybrane tunele WG-Frog przed zalogowaniem do Windows.", "Connects selected WG-Frog tunnels before signing in to Windows."));
+            WznawiajPoAwarii(true);
+        }
+        // Bez tego biblioteki z pliku exe rozpakowalyby sie do folderu tymczasowego, w ktorym moze pisac kazdy.
+        using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + Nazwa, true)!)
+            k.SetValue("Environment", new[] { "DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + Path.Combine(Folder, "biblioteki") }, RegistryValueKind.MultiString);
+    }
+
+    private static void WznawiajPoAwarii(bool tak) => Sc("failure", Nazwa, "reset=", tak ? "3600" : "0", "actions=", tak ? "restart/5000/restart/15000/restart/60000" : "");
+
+    public static bool Dziala => Jest && TunelAplikacji.Pid(Nazwa) != 0;
+
+    public static void Uruchom()
+    {
+        using var u = new ServiceController(Nazwa);
+        if (u.Status == ServiceControllerStatus.Running) return;
+        if (u.Status != ServiceControllerStatus.StartPending) u.Start();
+        u.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+    }
+
+    public static void Zatrzymaj()
+    {
+        using var u = new ServiceController(Nazwa);
+        if (u.Status != ServiceControllerStatus.Stopped)
+        {
+            int pid = TunelAplikacji.Pid(Nazwa);
+            try
+            {
+                if (u.Status != ServiceControllerStatus.StopPending) u.Stop();
+                u.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(35));
+            }
+            catch (Exception e) when (e is System.ServiceProcess.TimeoutException or InvalidOperationException)   // zawieszonej Windows po 30 s odmawia
+            {
+                // Zabita usluge Windows uznalby za awarie i po 5 sekundach uruchomil od nowa.
+                WznawiajPoAwarii(false);
+                try
+                {
+                    if (pid != 0) Ubijanie.Zabij(pid, 5000);
+                    u.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(5));
+                }
+                catch (System.ServiceProcess.TimeoutException) { throw NieStanela(); }
+                finally { WznawiajPoAwarii(true); }
+            }
+        }
+        foreach (int pid in Ubijanie.Procesy(Plik))   // proces trzyma swoj plik jeszcze chwile po zatrzymaniu uslugi
+            if (!Czekaj(pid, 10_000) && !Ubijanie.Zabij(pid, 5000)) throw NieStanela();
+    }
+
+    private static InvalidOperationException NieStanela() => new(T("Usługi WG-Frog nie da się zatrzymać. Pomoże restart komputera.", "The WG-Frog service cannot be stopped. Restarting the computer will help."));
+
+    private static bool Czekaj(int pid, int ms)
+    {
+        try { using Process p = Process.GetProcessById(pid); return p.WaitForExit(ms); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { return true; }
+    }
+
+    public static void Usun(Action<string> dziennik)
+    {
+        if (Jest)
+        {
+            Zatrzymaj();
+            Sc("delete", Nazwa);
+        }
+        SystemSieci.Uruchom("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "program=" + Plik);
+        for (int i = 0; Directory.Exists(Folder); i++)
+        {
+            try { Directory.Delete(Folder, true); }
+            catch (Exception e) when (i < 20 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
+        }
+        dziennik(T("Usługa WG-Frog usunięta razem z zapisanymi w niej kluczami.", "WG-Frog service removed together with the keys it stored."));
+    }
+
+    private static void Kopiuj(string dokad)
+    {
+        string skad = AppContext.BaseDirectory, sterownik = Path.Combine(skad, "sterownik", "wireguard");
+        if (!Directory.Exists(sterownik)) throw new InvalidOperationException(T("Obok programu brakuje folderu „sterownik”.", "The “sterownik” folder is missing next to the program."));
+        if (Directory.Exists(dokad)) Directory.Delete(dokad, true);
+        Directory.CreateDirectory(dokad);
+        // Wersja lite ma obok exe swoje biblioteki, samodzielna jest jednym plikiem.
+        bool lite = File.Exists(Path.Combine(skad, "WG-Frog.dll"));
+        foreach (string plik in lite ? [.. Directory.GetFiles(skad, "*.dll"), .. Directory.GetFiles(skad, "WG-Frog.*.json")] : Array.Empty<string>())
+            File.Copy(plik, Path.Combine(dokad, Path.GetFileName(plik)), true);
+        File.Copy(Environment.ProcessPath!, Path.Combine(dokad, Path.GetFileName(Plik)), true);
+        foreach (string plik in Directory.GetFiles(sterownik, "*", SearchOption.AllDirectories))
+        {
+            string cel = Path.Combine(dokad, "sterownik", "wireguard", Path.GetRelativePath(sterownik, plik));
+            Directory.CreateDirectory(Path.GetDirectoryName(cel)!);
+            File.Copy(plik, cel, true);
+        }
+        var dane = new DirectoryInfo(Dane);
+        if (dane.Exists) dane.SetAccessControl(TylkoSystem()); else dane.Create(TylkoSystem());
+    }
+
+    internal static DirectorySecurity TylkoSystem()
+    {
+        var u = new DirectorySecurity();
+        u.SetAccessRuleProtection(true, false);
+        foreach (WellKnownSidType k in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+            u.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(k, null), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        return u;
+    }
+
+    private static void Sc(params string[] argumenty)
+    {
+        var (kod, tekst) = SystemSieci.Uruchom("sc.exe", argumenty);
+        if (kod != 0) throw new InvalidOperationException(T($"Windows nie przyjął zmiany usługi ({argumenty[0]}): {tekst}", $"Windows did not accept the service change ({argumenty[0]}): {tekst}"));
+    }
+}

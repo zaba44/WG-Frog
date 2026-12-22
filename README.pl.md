@@ -1,0 +1,54 @@
+# WG-Frog
+
+[English](README.md) · **Polski**
+
+Klient WireGuard dla Windows, który trzyma kilka tuneli naraz i do jednego z nich może dołączyć VXLAN.
+
+![Główne okno WG-Frog](docs/main-pl.png)
+
+> To wczesna wersja publiczna. Autor używa jej na co dzień, ale nie była szeroko testowana ani niezależnie audytowana. Na czas prób zostaw sobie inną drogę do zdalnych komputerów.
+
+## Co robi
+
+- Prowadzi kilka tuneli WireGuard obok siebie, każdy w osobnym procesie. Zawieszony tunel łączy się od nowa, a reszta działa dalej.
+- Importuje tunele z oficjalnej aplikacji WireGuard, z plików .zip albo .conf.
+- Pokazuje, czy serwer naprawdę odpowiada, a nie tylko, że karta istnieje.
+- Ostrzega, gdy sieci dwóch połączeń się pokrywają, i pomaga to rozwiązać.
+- Łączy wybrane tunele przed zalogowaniem do Windows, przez usługę.
+- Rozłącza tunel w zaufanych sieciach, na przykład w firmie, a wszędzie indziej łączy.
+- Dołącza VXLAN do tunelu i przygotowuje polecenia dla routera MikroTik.
+- Szyfruje klucze dla Twojego konta Windows. Hasło główne, PIN i kopia z hasłem są do wyboru.
+- Ma polski i angielski interfejs, jasny i ciemny wygląd.
+
+## Instalacja
+
+1. Pobierz plik .zip z [Releases](https://github.com/zaba44/WG-Frog/releases) i rozpakuj go do stałego folderu, na przykład `C:\Narzedzia\WG-Frog`. Nie wybieraj `C:\Program Files\WG-Frog`, bo tam swoją kopię trzyma usługa Windows.
+2. Uruchom `WG-Frog.exe`. Folder `sterownik` musi zostać obok niego.
+
+Program wymaga uprawnień administratora, bo zakłada karty sieciowe. Nie ma podpisu cyfrowego, więc Windows pokaże „Nieznany wydawca”, a SmartScreen może ostrzec. Sumę kontrolną SHA-256 pliku porównasz z tą na stronie wydania.
+
+Sprawdzona jest tylko wersja 64-bitowa dla procesorów Intel i AMD (x64) w Windows 11. .NET jest w środku.
+
+## Pomoc
+
+Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Pomoc/pomoc.pl.md), [English](Pomoc/pomoc.en.md).
+
+## Warto wiedzieć
+
+- Nie ma blokady ruchu poza tunelem: gdy tunel z całym internetem się rozłączy, ruch idzie zwykłą drogą.
+- Program działa z prawami administratora z folderu, do którego go rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Usługa działa z folderu chronionego.
+- Program nie wysyła żadnych statystyk i nie sprawdza aktualizacji.
+- Dziennik i lista nazw tuneli są otwartym tekstem. Zanim dołączysz dziennik do zgłoszenia, usuń z niego prywatne nazwy i adresy.
+- Problemy z bezpieczeństwem zgłaszaj prywatnie przez **Security → Report a vulnerability** na GitHubie, a nie w publicznym zgłoszeniu.
+
+## Budowanie
+
+Potrzebny jest .NET 10 SDK w Windows. Uruchom `build.bat` albo użyj poleceń z [README.md](README.md#build).
+
+## Licencja
+
+[GPL v3](LICENSE) z warunkami dodatkowymi w [NOTICE.md](NOTICE.md): zostaje nazwisko autora i link do oryginału, przerobione wersje są oznaczone jako zmienione i nie używają nazwy WG-Frog, logo ani żaby. Dołączone składniki mają własne licencje, wymienione w tym samym pliku.
+
+Jeśli program Ci się przydaje, możesz [wesprzeć autora](https://cuplink.to/zaba44).
+
+„WireGuard” to zastrzeżony znak towarowy Jasona A. Donenfelda. To nie jest oficjalny program projektu WireGuard.

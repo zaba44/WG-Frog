@@ -1,0 +1,16 @@
+bin/
+obj/
+output/
+.vs/
+*.user
+
+# Tunele, dzienniki i notatki z prawdziwych sieci. Nigdy nie trafiaja do repozytorium.
+prywatne/
+projekt-wygladu/
+WG-Frog*.json
+FrogVXLAN*.json
+*.wgfrog
+*.conf
+*.log
+*-blad.txt
+*.uszkodzony

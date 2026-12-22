@@ -1,0 +1,120 @@
+// © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using FrogVXLAN.Okna;
+using FrogVXLAN.Procesy;
+using FrogVXLAN.Siec;
+using FrogVXLAN.Usluga;
+
+namespace FrogVXLAN;
+
+internal static partial class Program
+{
+    /// <summary>Drugie uruchomienie prosi pierwsze o pokazanie okna, a ono odpowiada. Schowanego okna nie da sie znalezc inaczej.</summary>
+    private static EventWaitHandle? _pokaz, _jestem;
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args is [Pracownik.Argument]) return Pracownik.Uruchom();
+        if (args is [UslugaWindows.Argument])
+        {
+            System.ServiceProcess.ServiceBase.Run(new UslugaWindows());
+            return 0;
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => ZapiszBlad(e.ExceptionObject as Exception);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        ApplicationConfiguration.Initialize();
+        if (InstalatorUslugi.ToJa)
+        {
+            Pytanie.Ostrzez(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
+            return 0;
+        }
+        Zasobnik.WpuscKomunikatPaska();
+        Jezyk.Ustaw(JezykProgramu.JakWindows);   // ustawienia sa jeszcze niewczytane, a pytac moze juz tutaj
+        bool zWindows = args.Contains(StartZWindows.Argument);
+
+        // Dwa okna walczylyby o te same karty i porty. Nazwa z wersji 0.2, zeby nie uruchomic sie obok niej.
+        using var jedna = new Mutex(false, @"Global\FrogVXLAN");
+        if (!Zajmij(jedna, 0) && (zWindows || !PrzejmijPoZawieszonym(jedna))) return 0;
+        _pokaz = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-pokaz");
+        _jestem = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-jestem");
+        Application.Run(new GlowneOkno([.. args.SkipWhile(a => a is not ("--polacz" or "--connect")).Skip(1)], zWindows));
+        return 0;
+    }
+
+    public static void PilnujWezwan(Form okno, Action pokaz)
+    {
+        if (_pokaz == null) return;
+        new Thread(() =>
+        {
+            while (_pokaz.WaitOne())
+            {
+                try { okno.BeginInvoke(() => { _jestem!.Set(); pokaz(); }); }
+                catch (InvalidOperationException) { return; }
+            }
+        }) { IsBackground = true, Name = "Wezwania" }.Start();
+    }
+
+    private static bool Zajmij(Mutex m, int czekaj)
+    {
+        try { return m.WaitOne(czekaj); }
+        catch (AbandonedMutexException) { return true; }   // poprzednie okno zakonczono na sile
+    }
+
+    /// <summary>Dzialajace okno wyciagamy na wierzch. Zawieszone, za zgoda, konczymy razem z jego tunelami i startujemy od nowa.</summary>
+    private static bool PrzejmijPoZawieszonym(Mutex m)
+    {
+        if (EventWaitHandle.TryOpenExisting(@"Global\WG-Frog-pokaz", out EventWaitHandle? pokaz) && EventWaitHandle.TryOpenExisting(@"Global\WG-Frog-jestem", out EventWaitHandle? jestem))
+        {
+            using (pokaz) using (jestem)
+            {
+                jestem.Reset();
+                _ = AllowSetForegroundWindow(-1);   // bez tego Windows nie pozwoli dzialajacemu oknu wyjsc na wierzch
+                pokaz.Set();
+                if (jestem.WaitOne(6000)) return false;
+            }
+        }
+        List<int> procesy = Ubijanie.Pozostale();
+        if (procesy.Count == 0)
+        {
+            if (Zajmij(m, 2000)) return true;   // tamten wlasnie sie zamknal
+            Pytanie.Ostrzez(null, T("Działa już inna kopia tego programu, na przykład poprzednia wersja FrogVXLAN. Zamknij ją i spróbuj ponownie.", "Another copy of this program is already running, for example the older FrogVXLAN. Close it and try again."));
+            return false;
+        }
+        if (!Pytanie.Potwierdz(null, T("WG-Frog już działa, ale jego okno nie odpowiada. Zakończyć go siłą razem z tunelami i uruchomić od nowa?", "WG-Frog is already running, but its window is not responding. Kill it together with its tunnels and start again?"), T("Zakończ i uruchom", "Kill and start"), true)) return false;
+        foreach (int pid in procesy) Ubijanie.Zabij(pid, 5000);
+        if (Zajmij(m, 5000)) return true;
+        Pytanie.Ostrzez(null, T("Nie udało się zakończyć poprzedniego programu. Pomoże restart komputera.", "Could not end the previous program. Restarting the computer will help."));
+        return false;
+    }
+
+    [LibraryImport("user32.dll")] private static partial int AllowSetForegroundWindow(int proces);
+
+    /// <summary>Plik WG-Frog-blad.txt obok programu (albo w TEMP, gdy folder jest tylko do odczytu) i komunikat, jesli sie da.</summary>
+    private static void ZapiszBlad(Exception? ex)
+    {
+        string tekst = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {Application.ProductName} {Application.ProductVersion}\r\n" +
+                       $"Windows {Environment.OSVersion.Version}, {(Environment.Is64BitProcess ? "64" : "32")}-bit, " +
+                       $"{RuntimeInformation.FrameworkDescription}\r\n\r\n{ex}\r\n";
+        string? zapisany = null;
+        foreach (string folder in new[] { AppContext.BaseDirectory, Path.GetTempPath() })
+        {
+            try
+            {
+                string plik = Path.Combine(folder, "WG-Frog-blad.txt");
+                File.AppendAllText(plik, tekst + "\r\n");
+                zapisany = plik;
+                break;
+            }
+            catch { /* nastepne miejsce */ }
+        }
+        try
+        {
+            MessageBox.Show(T($"Program napotkał błąd i zostanie zamknięty:\n\n{ex?.GetBaseException().Message}", $"The program hit an error and will close:\n\n{ex?.GetBaseException().Message}") +
+                            (zapisany != null ? T($"\n\nSzczegóły: {zapisany}", $"\n\nDetails: {zapisany}") : ""), "WG-Frog", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch { /* brak okien (np. WinPE bez czesci systemu) - zostaje plik */ }
+    }
+}

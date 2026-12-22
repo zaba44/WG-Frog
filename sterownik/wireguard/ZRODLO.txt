@@ -1,0 +1,4 @@
+wireguard.dll 1.1 (WireGuardNT), (c) WireGuard LLC, licencja w LICENSE.txt
+Zrodlo: https://download.wireguard.com/wireguard-nt/wireguard-nt-1.1.zip (2026-05-07)
+SHA-256 pliku zip: dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc6658f9038dace
+Pliki sa niezmienione, podpisane przez WireGuard LLC.
