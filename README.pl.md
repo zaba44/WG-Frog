@@ -2,7 +2,9 @@
 
 [English](README.md) · **Polski**
 
-Klient WireGuard dla Windows, który trzyma kilka tuneli naraz i do jednego z nich może dołączyć VXLAN.
+WG-Frog to klient WireGuard dla Windows, który utrzymuje wiele tuneli VPN jednocześnie. Może je łączyć jeszcze przed zalogowaniem, przez usługę Windows, i sam rozłączać w zaufanych sieciach, na przykład w firmie.
+
+Potrafi też dołączyć do tunelu WireGuard most warstwy 2 (L2) przez VXLAN do routera MikroTik z RouterOS 7. Zdalny komputer działa wtedy tak, jakby był wpięty do sieci lokalnej.
 
 ![Główne okno WG-Frog](docs/main-pl.png)
 
@@ -16,7 +18,7 @@ Klient WireGuard dla Windows, który trzyma kilka tuneli naraz i do jednego z ni
 - Ostrzega, gdy sieci dwóch połączeń się pokrywają, i pomaga to rozwiązać.
 - Łączy wybrane tunele przed zalogowaniem do Windows, przez usługę.
 - Rozłącza tunel w zaufanych sieciach, na przykład w firmie, a wszędzie indziej łączy.
-- Dołącza VXLAN do tunelu i przygotowuje polecenia dla routera MikroTik.
+- Dołącza VXLAN do tunelu i przygotowuje gotowe do wklejenia polecenia dla MikroTika (RouterOS 7): tworzą interfejs VXLAN, dodają go do wybranego mostu (bridge) i przepuszczają go w zaporze. Sam program nic na routerze nie zmienia.
 - Szyfruje klucze dla Twojego konta Windows. Hasło główne, PIN i kopia z hasłem są do wyboru.
 - Ma polski i angielski interfejs, jasny i ciemny wygląd.
 
@@ -32,6 +34,14 @@ Sprawdzona jest tylko wersja 64-bitowa dla procesorów Intel i AMD (x64) w Windo
 ## Pomoc
 
 Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Pomoc/pomoc.pl.md), [English](Pomoc/pomoc.en.md).
+
+## Pod maską
+
+- **WireGuard (warstwa 3):** oficjalna, podpisana biblioteka `wireguard.dll` (WireGuardNT) projektu WireGuard. Program nie używa Wintun.
+- **VXLAN (warstwa 2):** sterownik karty sieciowej TAP-Windows6 od OpenVPN, podpisany przez Microsoft. Pakowaniem i rozpakowywaniem ramek VXLAN zajmuje się sam program. Sterownik jest potrzebny tylko do VXLAN-u.
+- **MTU:** dobierane samo, jeśli go nie ustawisz. WireGuard dostaje najwyżej 1420, a VXLAN o 50 mniej niż tunel, zwykle 1370.
+
+Oba składniki są w folderze `sterownik`, a ich źródła i licencje opisuje [NOTICE.md](NOTICE.md).
 
 ## Warto wiedzieć
 

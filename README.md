@@ -2,7 +2,9 @@
 
 **English** · [Polski](README.pl.md)
 
-A WireGuard client for Windows that keeps several tunnels on at once and can add VXLAN to one of them.
+WG-Frog is a multi-tunnel WireGuard client for Windows: it keeps several VPN tunnels connected at the same time. It can connect them before sign-in through a Windows service and disconnect them automatically on trusted networks, such as your office.
+
+It can also add a Layer 2 (L2) VXLAN bridge to MikroTik RouterOS 7 over a WireGuard tunnel, so a remote computer works as if it were plugged into the local network.
 
 ![WG-Frog main window](docs/main.png)
 
@@ -16,7 +18,7 @@ A WireGuard client for Windows that keeps several tunnels on at once and can add
 - Warns when the networks of two connections overlap and helps to solve it.
 - Connects chosen tunnels before anyone signs in, using a Windows service.
 - Disconnects a tunnel on trusted networks, for example at work, and connects it everywhere else.
-- Adds VXLAN over a tunnel and prepares the commands for a MikroTik router.
+- Adds VXLAN over a tunnel and prepares ready-to-paste commands for MikroTik (RouterOS 7): they create the VXLAN interface, add it to the bridge you choose and allow it in the firewall. The program never changes the router itself.
 - Encrypts keys for your Windows account. A master password, a PIN and a password-protected backup are optional.
 - English and Polish interface, light and dark theme.
 
@@ -32,6 +34,14 @@ Only the 64-bit version for Intel and AMD processors (x64) on Windows 11 has bee
 ## Help
 
 Click **Help** in the program or read it here: [English](Pomoc/pomoc.en.md), [Polski](Pomoc/pomoc.pl.md).
+
+## Under the hood
+
+- **WireGuard (Layer 3):** the official, signed `wireguard.dll` library (WireGuardNT) from the WireGuard project. The program does not use Wintun.
+- **VXLAN (Layer 2):** the TAP-Windows6 network adapter driver from OpenVPN, signed by Microsoft. The program itself packs and unpacks the VXLAN frames. The driver is needed only for VXLAN.
+- **MTU:** chosen automatically unless you set it. WireGuard gets at most 1420, and VXLAN gets 50 less than the tunnel, usually 1370.
+
+Both components are in the `sterownik` (driver) folder, with their sources and licenses described in [NOTICE.md](NOTICE.md).
 
 ## Good to know
 
