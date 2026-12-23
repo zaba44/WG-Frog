@@ -155,8 +155,11 @@ internal static partial class Wyglad
     {
         var d = new DataObject(DataFormats.UnicodeText, tekst);
         foreach (string f in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" }) d.SetData(f, new MemoryStream(new byte[4]));
-        Clipboard.SetDataObject(d, true);
+        DoSchowka(d);
     }
+
+    /// <summary>Testy podmieniaja, zeby nie ruszac schowka uzytkownika.</summary>
+    internal static Action<DataObject> DoSchowka = d => Clipboard.SetDataObject(d, true);
 
     private static Bitmap? _zaba;
     public static Bitmap Zaba => _zaba ??= Obraz("zaba.png");

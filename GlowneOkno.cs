@@ -377,14 +377,8 @@ internal sealed partial class GlowneOkno : Form
                 if (d <= 0) return null;
                 if (d == 2)
                 {
-                    if (!await Wykonaj(() =>
-                        {
-                            SystemSieci.ZdejmijBlokade();
-                            SystemSieci.DodajReguleWg();
-                            foreach (Profil x in _tunele.Where(x => x.Aktywny && x.Usluga == null).Select(x => x.Profil))
-                                if (x.Vxlan is { } v) SystemSieci.DodajRegule(v.Port, IPAddress.Parse(v.Vtep));
-                        })) return null;
-                    Dziennik(T("Usunięto z zapory regułę blokującą ten program.", "Removed the firewall rule that blocked this program."));
+                    if (!await Wykonaj(SystemSieci.ZdejmijBlokade)) return null;
+                    Dziennik(T("Usunięto z zapory blokadę tego programu.", "Removed the firewall block for this program."));
                 }
             }
         }

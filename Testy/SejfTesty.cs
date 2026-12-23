@@ -309,6 +309,44 @@ public sealed class SejfTesty : IDisposable
     }
 
     [Fact]
+    public void Klucze_z_klawiatury_omijaja_historie_schowka() => NaWatkuOkna(() =>
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern nint SendMessageW(nint okno, uint co, nint w, nint l);
+        List<DataObject> schowek = [];
+        Action<DataObject> dotad = Wyglad.DoSchowka;
+        Wyglad.DoSchowka = schowek.Add;
+        try
+        {
+            using var okno = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
+            var pole = new Pole(Conf(1), 5) { Tajne = true };
+            okno.Controls.Add(pole);
+            okno.Show();
+            pole.Wnetrze.Select(0, 0);
+            SendMessageW(pole.Wnetrze.Handle, 0x301, 0, 0);
+            Assert.Empty(schowek);                                         // nic nie zaznaczono
+            pole.Wnetrze.Select(0, 11);
+            SendMessageW(pole.Wnetrze.Handle, 0x102, 3, 0);                // Ctrl+C z klawiatury
+            SendMessageW(pole.Wnetrze.Handle, 0x301, 0, 0);                // menu
+            Assert.Equal(Conf(1), pole.Wartosc);
+            SendMessageW(pole.Wnetrze.Handle, 0x102, 24, 0);               // Ctrl+X
+            Assert.Equal(Conf(1)[11..], pole.Wartosc);
+            pole.Wnetrze.Undo();
+            Assert.Equal(Conf(1), pole.Wartosc);
+            Assert.Equal(3, schowek.Count);
+            foreach (DataObject d in schowek)
+            {
+                Assert.Equal("[Interface]", d.GetText());
+                Assert.All(new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" }, f => Assert.True(d.GetDataPresent(f)));
+            }
+            Wyglad.DoSchowka = _ => throw new System.Runtime.InteropServices.ExternalException();
+            pole.Wnetrze.Select(0, 11);
+            SendMessageW(pole.Wnetrze.Handle, 0x300, 0, 0);                // schowek zajety: tekst zostaje
+            Assert.Equal(Conf(1), pole.Wartosc);
+        }
+        finally { Wyglad.DoSchowka = dotad; }
+    });
+
+    [Fact]
     public void Wyjatki_i_blokada() => NaWatkuOkna(() =>
     {
         TunelProces[] t = [.. Enumerable.Range(1, 3).Select(i => new TunelProces(new Profil { Nazwa = "T" + i, Tekst = Conf(i) }, _ => { }))];

@@ -176,9 +176,29 @@ public static unsafe partial class SystemSieci
                        && Environment.ExpandEnvironmentVariables(x[4..]).Equals(program, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Usuwa wszystkie reguly przychodzace tego jednego pliku exe, takze nasze, wiec potem trzeba je dodac od nowa.</summary>
-    public static void ZdejmijBlokade() =>
-        Uruchom("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "dir=in", "program=" + Environment.ProcessPath);
+    /// <summary>
+    /// Usuwa tylko reguly, ktore znalazl ZaporaBlokujeProgram. Zezwolenia i blokady dodane recznie dla TCP zostaja.
+    /// Przez COM, bo netsh nie umie wybrac regul po tym, czy blokuja.
+    /// </summary>
+    public static void ZdejmijBlokade()
+    {
+        dynamic reguly = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!).Rules;
+        var blokady = new List<dynamic>();
+        foreach (dynamic r in reguly)
+            if (ToBlokada((int)r.Action, (bool)r.Enabled, (int)r.Direction, (int)r.Protocol, r.ApplicationName as string, Environment.ProcessPath!)) blokady.Add(r);
+        foreach (dynamic r in blokady)
+        {
+            // Zapora usuwa tylko po nazwie, a te bywaja takie same, takze w zezwoleniach. Stad najpierw nazwa jedyna w systemie.
+            string nazwa = "WG-Frog " + Guid.NewGuid();
+            r.Name = nazwa;
+            reguly.Remove(nazwa);
+        }
+        if (ZaporaBlokujeProgram()) throw new InvalidOperationException(T("Windows nie pozwolił usunąć blokady. Sprawdź reguły przychodzące w Zaporze Windows.", "Windows did not allow the block to be removed. Check the inbound rules in Windows Firewall."));
+    }
+
+    /// <summary>To samo co wyzej, w liczbach zapory: 0 = blokada, 1 = przychodzacy, 17 = UDP, 256 = kazdy protokol.</summary>
+    internal static bool ToBlokada(int akcja, bool wlaczona, int kierunek, int protokol, string? plik, string program) =>
+        akcja == 0 && wlaczona && kierunek == 1 && (protokol is 17 or 256) && plik != null && Environment.ExpandEnvironmentVariables(plik).Equals(program, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Program systemowy bez okna; sciezka pelna, zeby nie wziac podrzuconego pliku z biezacego folderu.</summary>
     public static (int Kod, string Tekst) Uruchom(string plik, params string[] argumenty)

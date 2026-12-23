@@ -4,8 +4,11 @@ using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
+using System.Text;
 using FrogVXLAN.Procesy;
 using FrogVXLAN.Siec;
+using FrogVXLAN.WireGuard;
+using FrogVXLAN.Zabezpieczenia;
 using Microsoft.Win32;
 
 namespace FrogVXLAN.Usluga;
@@ -61,6 +64,7 @@ public static class InstalatorUslugi
             Kopiuj(nowe);   // najpierw komplet plikow obok, zeby brak miejsca nie zatrzymal dzialajacej uslugi
             if (byla) Zatrzymaj();
             Przywroc(stare);        // poprzednia aktualizacja przerwana w polowie, np. brakiem pradu
+            Wyczysc(Rozpakowane);
             Podmien(nowe, stare);
             Zarejestruj();
             Uruchom();
@@ -72,8 +76,13 @@ public static class InstalatorUslugi
                 if (!byla) Usun(_ => { });
                 else
                 {
-                    if (Directory.Exists(stare)) Zatrzymaj();
-                    Przywroc(stare);
+                    if (Directory.Exists(stare))
+                    {
+                        Zatrzymaj();
+                        Przywroc(stare);
+                        Wyczysc(Rozpakowane);
+                    }
+                    Wyczysc(nowe);
                     Uruchom();
                 }
             }
@@ -90,6 +99,9 @@ public static class InstalatorUslugi
     {
         string folder = Path.GetDirectoryName(nowe)!;
         string[] pliki = [.. Directory.GetFiles(nowe, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(nowe, p))];
+        // Lista plikow, ktorych poprzednia wersja nie miala, musi byc na dysku przed pierwsza zmiana: cofanie moze ruszyc dopiero po zaniku pradu.
+        Directory.CreateDirectory(stare);
+        ZapisPliku.Calosc(Path.Combine(stare, Dodane), Encoding.UTF8.GetBytes(string.Join('\n', pliki.Where(p => !File.Exists(Path.Combine(folder, p))))));
         foreach (string p in pliki.Where(p => File.Exists(Path.Combine(folder, p)))) Przenies(Path.Combine(folder, p), Path.Combine(stare, p));
         foreach (string p in pliki) Przenies(Path.Combine(nowe, p), Path.Combine(folder, p));
         Directory.Delete(nowe, true);
@@ -98,9 +110,28 @@ public static class InstalatorUslugi
     internal static void Przywroc(string stare)
     {
         if (!Directory.Exists(stare)) return;
-        foreach (string p in Directory.GetFiles(stare, "*", SearchOption.AllDirectories)) Przenies(p, Path.Combine(Path.GetDirectoryName(stare)!, Path.GetRelativePath(stare, p)));
+        string folder = Path.GetDirectoryName(stare)!, dodane = Path.Combine(stare, Dodane);
+        foreach (string p in File.Exists(dodane) ? File.ReadAllLines(dodane).Where(p => p.Length > 0) : [])   // nie ma jej po wersji 0.8.1 i starszych
+        {
+            string plik = Path.Combine(folder, p);
+            if (File.Exists(plik)) File.Delete(plik);
+            for (string f = Path.GetDirectoryName(plik)!; f != folder && Directory.Exists(f) && !Directory.EnumerateFileSystemEntries(f).Any(); f = Path.GetDirectoryName(f)!) Directory.Delete(f);
+        }
+        foreach (string p in Directory.GetFiles(stare, "*", SearchOption.AllDirectories).Where(p => p != dodane)) Przenies(p, Path.Combine(folder, Path.GetRelativePath(stare, p)));
         Directory.Delete(stare, true);
     }
+
+    private const string Dodane = "dodane.lista";
+
+    /// <summary>Resztki nie szkodza dzialajacej usludze, wiec nieudane sprzatanie niczego nie zatrzymuje.</summary>
+    private static void Wyczysc(string folder)
+    {
+        try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Biblioteki z pliku exe. Rozpakowane przez inna wersje sa zbedne, a swoje program rozpakuje przy starcie od nowa.</summary>
+    private static string Rozpakowane => Path.Combine(Folder, "biblioteki");
 
     private static void Przenies(string plik, string cel)
     {
@@ -118,7 +149,7 @@ public static class InstalatorUslugi
         }
         // Bez tego biblioteki z pliku exe rozpakowalyby sie do folderu tymczasowego, w ktorym moze pisac kazdy.
         using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + Nazwa, true)!)
-            k.SetValue("Environment", new[] { "DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + Path.Combine(Folder, "biblioteki") }, RegistryValueKind.MultiString);
+            k.SetValue("Environment", new[] { "DOTNET_BUNDLE_EXTRACT_BASE_DIR=" + Rozpakowane }, RegistryValueKind.MultiString);
     }
 
     private static void WznawiajPoAwarii(bool tak) => Sc("failure", Nazwa, "reset=", tak ? "3600" : "0", "actions=", tak ? "restart/5000/restart/15000/restart/60000" : "");
@@ -188,20 +219,18 @@ public static class InstalatorUslugi
     private static void Kopiuj(string dokad)
     {
         string skad = AppContext.BaseDirectory, sterownik = Path.Combine(skad, "sterownik", "wireguard");
-        if (!Directory.Exists(sterownik)) throw new InvalidOperationException(T("Obok programu brakuje folderu „sterownik”.", "The “sterownik” folder is missing next to the program."));
+        if (!File.Exists(WireGuardNt.Plik)) throw new InvalidOperationException(T("Obok programu brakuje folderu „sterownik”.", "The “sterownik” folder is missing next to the program."));
         if (Directory.Exists(dokad)) Directory.Delete(dokad, true);
         Directory.CreateDirectory(dokad);
-        // Wersja lite ma obok exe swoje biblioteki, samodzielna jest jednym plikiem.
+        // Wersja lite ma obok exe swoje biblioteki, samodzielna jest jednym plikiem. Bibliotek lite nie da sie tu sprawdzic,
+        // dlatego do pobrania jest tylko samodzielna.
         bool lite = File.Exists(Path.Combine(skad, "WG-Frog.dll"));
         foreach (string plik in lite ? [.. Directory.GetFiles(skad, "*.dll"), .. Directory.GetFiles(skad, "WG-Frog.*.json")] : Array.Empty<string>())
             File.Copy(plik, Path.Combine(dokad, Path.GetFileName(plik)), true);
-        File.Copy(Environment.ProcessPath!, Path.Combine(dokad, Path.GetFileName(Plik)), true);
-        foreach (string plik in Directory.GetFiles(sterownik, "*", SearchOption.AllDirectories))
-        {
-            string cel = Path.Combine(dokad, "sterownik", "wireguard", Path.GetRelativePath(sterownik, plik));
-            Directory.CreateDirectory(Path.GetDirectoryName(cel)!);
-            File.Copy(plik, cel, true);
-        }
+        Oryginal.KopiujProgram(Environment.ProcessPath!, Path.Combine(dokad, Path.GetFileName(Plik)));
+        string cel = Path.Combine(dokad, "sterownik", "wireguard");
+        Oryginal.KopiujBiblioteki(sterownik, cel);
+        foreach (string plik in Directory.GetFiles(sterownik, "*.txt")) File.Copy(plik, Path.Combine(cel, Path.GetFileName(plik)), true);   // licencja
         var dane = new DirectoryInfo(Dane);
         if (dane.Exists) dane.SetAccessControl(TylkoSystem()); else dane.Create(TylkoSystem());
     }

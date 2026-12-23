@@ -35,7 +35,7 @@ internal sealed class StronaTunelu : Strona
         _nazwa = new Pole(_profil.Nazwa);
         _nazwa.Wnetrze.MaxLength = 32;
         _start = new PoleWyboru(T("Łącz przy starcie programu", "Connect when the program starts"), _profil.LaczPrzyStarcie);
-        _tekst = new Pole(_profil.MaWireGuard ? UkrywanieKluczy.Ukryj(_profil.Tekst, out _klucze) : "", 10, podpowiedz: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…");
+        _tekst = new Pole(_profil.MaWireGuard ? UkrywanieKluczy.Ukryj(_profil.Tekst, out _klucze) : "", 10, podpowiedz: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…") { Tajne = true };
         _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => PokazKlucze(!_jawne));
         _pokaz.Visible = _profil.MaWireGuard;
         _wlaczVxlan = new PoleWyboru(T("Dołącz VXLAN", "Add VXLAN"), _profil.Vxlan != null);
@@ -161,7 +161,7 @@ internal sealed class StronaPodgladu : Strona
     public StronaPodgladu(string nazwa, string tekst, Zgody zgody, Action wroc)
     {
         _d = (nazwa, tekst, zgody, wroc);
-        _pole = new Pole("", 16, tylkoOdczyt: true);
+        _pole = new Pole("", 16, tylkoOdczyt: true) { Tajne = true };
         _pole.Wnetrze.AccessibleName = T("Konfiguracja WireGuard", "WireGuard configuration");
         _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => { if (_jawne || _d.Zgody.Klucze()) Pokaz(!_jawne); });
         Przycisk? kopiuj = null;

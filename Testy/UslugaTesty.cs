@@ -284,4 +284,89 @@ public sealed class UslugaTesty : IDisposable
         }
         finally { Directory.Delete(f, true); }
     }
+
+    [Fact]
+    public void Cofniecie_usuwa_pliki_dodane_przez_nowa_wersje()
+    {
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, nowe = Path.Combine(f, "nowe"), stare = Path.Combine(f, "stare");
+        void Plik(string tresc, params string[] p)
+        {
+            string plik = Path.Combine([f, .. p]);
+            Directory.CreateDirectory(Path.GetDirectoryName(plik)!);
+            File.WriteAllText(plik, tresc);
+        }
+        string[] Sa() => [.. Directory.GetFiles(f, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(f, p) + "=" + File.ReadAllText(p)).Order()];
+        try
+        {
+            Plik("1", "a.exe");
+            Plik("klucze", "dane", "tunele.dat");
+            string[] przed = Sa();
+            void Nowe() { Plik("2", "nowe", "a.exe"); Plik("2", "nowe", "b.dll"); Plik("2", "nowe", "x", "y", "łódź.dll"); }
+            Nowe();
+            InstalatorUslugi.Podmien(nowe, stare);
+            Assert.True(File.Exists(Path.Combine(f, "x", "y", "łódź.dll")));
+            InstalatorUslugi.Przywroc(stare);
+            Assert.Equal(przed, Sa());
+            Assert.False(Directory.Exists(Path.Combine(f, "x")));
+
+            Nowe();
+            using (File.Open(Path.Combine(nowe, "x", "y", "łódź.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))   // blad w polowie podmiany
+                Assert.ThrowsAny<Exception>(() => InstalatorUslugi.Podmien(nowe, stare));
+            InstalatorUslugi.Przywroc(stare);
+            Directory.Delete(nowe, true);
+            Assert.Equal(przed, Sa());
+        }
+        finally { Directory.Delete(f, true); }
+    }
+
+    [Fact]
+    public void Do_uslugi_trafiaja_tylko_oryginalne_biblioteki()
+    {
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, zrodlo = Path.Combine(f, "z"), cel = Path.Combine(f, "c");
+        string sterownik = Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard");
+        try
+        {
+            Oryginal.KopiujBiblioteki(sterownik, zrodlo);   // zgodnosc sum z plikami w projekcie
+            Assert.Equal(Oryginal.Biblioteki.Keys.Order(), Directory.GetFiles(zrodlo, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(zrodlo, p)).Order());
+            string obcy = Path.Combine(zrodlo, "amd64", "version.dll");
+            File.WriteAllText(obcy, "obcy");
+            Oryginal.KopiujBiblioteki(zrodlo, cel);
+            Assert.False(File.Exists(Path.Combine(cel, "amd64", "version.dll")));
+            using (FileStream p = File.OpenWrite(Path.Combine(zrodlo, "arm64", "wireguard.dll"))) p.WriteByte(0);
+            Assert.Contains("wireguard.dll", Assert.Throws<InvalidOperationException>(() => Oryginal.KopiujBiblioteki(zrodlo, cel)).Message);
+        }
+        finally { Directory.Delete(f, true); }
+    }
+
+    [Fact]
+    public void Podlozony_plik_o_nazwie_uruchomionego_jest_rozpoznany()
+    {
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, a = Path.Combine(f, "a.dll"), b = Path.Combine(f, "b.dll");
+        string wzor = Path.Combine(Environment.SystemDirectory, "version.dll");
+        File.Copy(wzor, a);
+        nint modul = System.Runtime.InteropServices.NativeLibrary.Load(a);
+        bool Ten(string plik) { using FileStream p = new(plik, FileMode.Open, FileAccess.Read, FileShare.Read); return Oryginal.ToObraz(p.SafeFileHandle, modul); }
+        try
+        {
+            Assert.True(Ten(a));
+            File.Move(a, b);      // wczytanego pliku nie da sie nadpisac, ale mozna go przemianowac
+            File.Copy(wzor, a);
+            Assert.False(Ten(a));
+            Assert.True(Ten(b));
+            string kopia = Path.Combine(f, "kopia.exe");
+            Oryginal.KopiujProgram(Environment.ProcessPath!, kopia);
+            Assert.Equal(File.ReadAllBytes(Environment.ProcessPath!), File.ReadAllBytes(kopia));
+            Assert.Throws<InvalidOperationException>(() => Oryginal.KopiujProgram(a, kopia));
+            using (Oryginal.Zablokuj(b))
+            {
+                Assert.Throws<IOException>(() => File.Move(b, b + "2"));
+                Assert.True(Ten(b));
+            }
+        }
+        finally
+        {
+            System.Runtime.InteropServices.NativeLibrary.Free(modul);
+            Directory.Delete(f, true);
+        }
+    }
 }

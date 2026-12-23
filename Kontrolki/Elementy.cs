@@ -208,6 +208,9 @@ internal sealed class Pole : Panel
     private bool _pasekCzeka;
     public readonly TextBox Wnetrze;
 
+    /// <summary>W polu sa klucze, wiec tekst skopiowany z klawiatury albo z menu tez omija historie schowka.</summary>
+    public bool Tajne;
+
     /// <param name="linie">0 = jedna linia do wpisywania, wiecej = pole wielowierszowe o tylu liniach.</param>
     public Pole(string tekst, int linie = 0, bool tylkoOdczyt = false, string podpowiedz = "")
     {
@@ -237,6 +240,15 @@ internal sealed class Pole : Panel
     {
         protected override void WndProc(ref Message m)
         {
+            const int WM_CUT = 0x300, WM_COPY = 0x301;   // tu trafiaja Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete i menu pod prawym przyciskiem
+            if (pole.Tajne && (m.Msg is WM_CUT or WM_COPY))
+            {
+                if (SelectionLength == 0) return;
+                try { KopiujTajne(SelectedText); }
+                catch (System.Runtime.InteropServices.ExternalException) { System.Media.SystemSounds.Beep.Play(); return; }   // schowek zajety: nic nie znika z pola
+                if (m.Msg == WM_CUT && !ReadOnly) Paste("");   // tak dziala cofanie Ctrl+Z
+                return;
+            }
             base.WndProc(ref m);
             if (m.Msg != 0x000F || TextLength > 0 || pole._podpowiedz.Length == 0) return;
             using Graphics g = Graphics.FromHwnd(Handle);

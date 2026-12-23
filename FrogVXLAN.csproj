@@ -24,9 +24,9 @@
     <Company>Dominik Żabiński</Company>
     <Copyright>© 2026 Dominik Żabiński</Copyright>
     <Description>Klient WireGuard dla Windows z VXLAN-em jako dodatkiem</Description>
-    <Version>0.8.1</Version>
-    <FileVersion>0.8.1.0</FileVersion>
-    <AssemblyVersion>0.8.1.0</AssemblyVersion>
+    <Version>0.8.2</Version>
+    <FileVersion>0.8.2.0</FileVersion>
+    <AssemblyVersion>0.8.2.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="Exists('app.ico')">

@@ -13,6 +13,9 @@ internal static partial class Program
     /// <summary>Drugie uruchomienie prosi pierwsze o pokazanie okna, a ono odpowiada. Schowanego okna nie da sie znalezc inaczej.</summary>
     private static EventWaitHandle? _pokaz, _jestem;
 
+    /// <summary>Otwarty do konca programu, patrz Oryginal.Zablokuj.</summary>
+    private static FileStream? _exe;
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -26,6 +29,7 @@ internal static partial class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ZapiszBlad(e.ExceptionObject as Exception);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
+        _exe = Oryginal.Zablokuj(Environment.ProcessPath!);
         if (InstalatorUslugi.ToJa)
         {
             Pytanie.Ostrzez(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));

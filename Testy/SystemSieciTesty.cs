@@ -70,4 +70,16 @@ public class SystemSieciTesty
     [InlineData(@"v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=17|App=C:\x\frogvxlan.exe|", false)]
     [InlineData(@"v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=17|App=C:\y\frogvxlan.exe|", false)]
     public void Rozpoznaje_blokade_zapory(string regula, bool wynik) => Assert.Equal(wynik, SystemSieci.ToBlokada(regula, @"C:\X\FrogVXLAN.exe"));
+
+    [Theory]
+    [InlineData(0, true, 1, 17, @"C:\x\frogvxlan.exe", true)]
+    [InlineData(0, true, 1, 256, @"C:\x\frogvxlan.exe", true)]
+    [InlineData(0, true, 1, 6, @"C:\x\frogvxlan.exe", false)]     // TCP
+    [InlineData(1, true, 1, 17, @"C:\x\frogvxlan.exe", false)]    // zezwolenie
+    [InlineData(0, false, 1, 17, @"C:\x\frogvxlan.exe", false)]   // wylaczona
+    [InlineData(0, true, 2, 17, @"C:\x\frogvxlan.exe", false)]    // wychodzacy
+    [InlineData(0, true, 1, 17, @"C:\y\frogvxlan.exe", false)]
+    [InlineData(0, true, 1, 17, null, false)]                     // blokada dla wszystkich programow
+    public void Usuwa_tylko_blokade_tego_programu(int akcja, bool wlaczona, int kierunek, int protokol, string? plik, bool wynik) =>
+        Assert.Equal(wynik, SystemSieci.ToBlokada(akcja, wlaczona, kierunek, protokol, plik, @"C:\X\FrogVXLAN.exe"));
 }
