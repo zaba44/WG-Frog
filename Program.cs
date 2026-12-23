@@ -5,6 +5,8 @@ using FrogVXLAN.Okna;
 using FrogVXLAN.Procesy;
 using FrogVXLAN.Siec;
 using FrogVXLAN.Usluga;
+using FrogVXLAN.WireGuard;
+using FrogVXLAN.Zabezpieczenia;
 
 namespace FrogVXLAN;
 
@@ -20,6 +22,11 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if (args is [Pracownik.Argument]) return Pracownik.Uruchom();
+        if (args is [StartZWindows.Proba])
+        {
+            WireGuardNt.DzialajacaWersja();   // wczytuje sterownik, wiec sprawdza komplet plikow
+            return 0;
+        }
         if (args is [UslugaWindows.Argument])
         {
             System.ServiceProcess.ServiceBase.Run(new UslugaWindows());
@@ -35,18 +42,50 @@ internal static partial class Program
             Pytanie.Ostrzez(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
             return 0;
         }
+        if (StartZWindows.ToJa && !UstawDane(args)) return 0;
         Zasobnik.WpuscKomunikatPaska();
         Jezyk.Ustaw(JezykProgramu.JakWindows);   // ustawienia sa jeszcze niewczytane, a pytac moze juz tutaj
         bool zWindows = args.Contains(StartZWindows.Argument);
 
         // Dwa okna walczylyby o te same karty i porty. Nazwa z wersji 0.2, zeby nie uruchomic sie obok niej.
         using var jedna = new Mutex(false, @"Global\FrogVXLAN");
-        if (!Zajmij(jedna, 0) && (zWindows || !PrzejmijPoZawieszonym(jedna))) return 0;
+        if (!Zajmij(jedna, 0))
+        {
+            if (zWindows) return 0;
+            if (StarszaKopia() is { } stara)
+            {
+                Pytanie.Ostrzez(null, T($"Działa jeszcze WG-Frog {stara}, uruchomiony po zalogowaniu. Zakończ go (prawy przycisk na ikonie przy zegarze, „Zakończ”) i uruchom ten plik ponownie. Wtedy nowa wersja zastąpi starą także przy starcie z Windows.", $"WG-Frog {stara}, started after sign-in, is still running. Quit it (right-click the tray icon, “Quit”) and run this file again. The new version will then also replace the one that starts with Windows."));
+                return 0;
+            }
+            if (!PrzejmijPoZawieszonym(jedna)) return 0;
+        }
         _pokaz = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-pokaz");
         _jestem = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-jestem");
         Application.Run(new GlowneOkno([.. args.SkipWhile(a => a is not ("--polacz" or "--connect")).Skip(1)], zWindows));
         return 0;
     }
+
+    /// <summary>Chroniona kopia dostaje folder danych od zadania. Dysk przenosny moze sie pojawic chwile po zalogowaniu.</summary>
+    private static bool UstawDane(string[] args)
+    {
+        if (args.SkipWhile(a => a != StartZWindows.ArgumentDanych).Skip(1).FirstOrDefault() is not { Length: > 0 } folder)
+        {
+            Pytanie.Ostrzez(null, T("To kopia programu, którą uruchamia Windows po zalogowaniu. Otwórz program ze swojego folderu.", "This is the program copy that Windows starts after sign-in. Open the program from its own folder."));
+            return false;
+        }
+        for (int i = 0; i < 30 && !Directory.Exists(folder); i++) Thread.Sleep(1000);
+        if (!Directory.Exists(folder))
+        {
+            Pytanie.Ostrzez(null, T($"Nie ma folderu {folder}, w którym WG-Frog trzyma tunele. Jeśli został przeniesiony, uruchom program z nowego miejsca.", $"The folder {folder}, where WG-Frog keeps its tunnels, does not exist. If it was moved, start the program from the new location."));
+            return false;
+        }
+        Dane.Ustaw(Path.GetFullPath(folder));
+        return true;
+    }
+
+    /// <summary>Wersja dzialajacej chronionej kopii, gdy jest starsza od tego pliku.</summary>
+    private static Version? StarszaKopia() =>
+        !StartZWindows.ToJa && InstalatorUslugi.Wersja(StartZWindows.Plik) is var jej && jej < InstalatorUslugi.Wersja(Environment.ProcessPath!) && Ubijanie.Procesy(StartZWindows.Plik).Count > 0 ? jej : null;
 
     public static void PilnujWezwan(Form okno, Action pokaz)
     {
@@ -103,12 +142,12 @@ internal static partial class Program
                        $"Windows {Environment.OSVersion.Version}, {(Environment.Is64BitProcess ? "64" : "32")}-bit, " +
                        $"{RuntimeInformation.FrameworkDescription}\r\n\r\n{ex}\r\n";
         string? zapisany = null;
-        foreach (string folder in new[] { AppContext.BaseDirectory, Path.GetTempPath() })
+        foreach (string folder in new[] { Dane.Folder, Dane.Osobno ? AppContext.BaseDirectory : Path.GetTempPath() })
         {
             try
             {
                 string plik = Path.Combine(folder, "WG-Frog-blad.txt");
-                File.AppendAllText(plik, tekst + "\r\n");
+                if (folder == Dane.Folder) Dane.Jako(() => File.AppendAllText(plik, tekst + "\r\n")); else File.AppendAllText(plik, tekst + "\r\n");
                 zapisany = plik;
                 break;
             }

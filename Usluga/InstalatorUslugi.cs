@@ -57,6 +57,7 @@ public static class InstalatorUslugi
     public static void Zaloz(Action<string> dziennik)
     {
         if (ToJa) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
+        if (Lite) throw new InvalidOperationException(T("Usługa działa tylko w wersji samodzielnej, tej do pobrania.", "The service works only in the standalone version, the one available for download."));
         bool byla = Jest;
         string nowe = Path.Combine(Folder, "nowe"), stare = Stare;
         try
@@ -124,7 +125,7 @@ public static class InstalatorUslugi
     private const string Dodane = "dodane.lista";
 
     /// <summary>Resztki nie szkodza dzialajacej usludze, wiec nieudane sprzatanie niczego nie zatrzymuje.</summary>
-    private static void Wyczysc(string folder)
+    internal static void Wyczysc(string folder)
     {
         try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -218,21 +219,30 @@ public static class InstalatorUslugi
 
     private static void Kopiuj(string dokad)
     {
+        if (Directory.Exists(dokad)) Directory.Delete(dokad, true);
+        KopiujProgram(dokad);
+        var dane = new DirectoryInfo(Dane);
+        if (dane.Exists) dane.SetAccessControl(TylkoSystem()); else dane.Create(TylkoSystem());
+    }
+
+    /// <summary>
+    /// Wersja lite ma obok exe swoje biblioteki, samodzielna jest jednym plikiem. Pytamy sam program, a nie folder: tam ktos moglby
+    /// podlozyc WG-Frog.dll i inne biblioteki, ktore trafilyby potem do Program Files.
+    /// </summary>
+#pragma warning disable IL3000
+    internal static bool Lite => typeof(InstalatorUslugi).Assembly.Location.Length > 0;
+#pragma warning restore IL3000
+
+    /// <summary>Program i sterownik WireGuard, sprawdzone. Bibliotek lite nie da sie sprawdzic, dlatego jej tu nie kopiujemy.</summary>
+    internal static void KopiujProgram(string dokad)
+    {
         string skad = AppContext.BaseDirectory, sterownik = Path.Combine(skad, "sterownik", "wireguard");
         if (!File.Exists(WireGuardNt.Plik)) throw new InvalidOperationException(T("Obok programu brakuje folderu „sterownik”.", "The “sterownik” folder is missing next to the program."));
-        if (Directory.Exists(dokad)) Directory.Delete(dokad, true);
         Directory.CreateDirectory(dokad);
-        // Wersja lite ma obok exe swoje biblioteki, samodzielna jest jednym plikiem. Bibliotek lite nie da sie tu sprawdzic,
-        // dlatego do pobrania jest tylko samodzielna.
-        bool lite = File.Exists(Path.Combine(skad, "WG-Frog.dll"));
-        foreach (string plik in lite ? [.. Directory.GetFiles(skad, "*.dll"), .. Directory.GetFiles(skad, "WG-Frog.*.json")] : Array.Empty<string>())
-            File.Copy(plik, Path.Combine(dokad, Path.GetFileName(plik)), true);
         Oryginal.KopiujProgram(Environment.ProcessPath!, Path.Combine(dokad, Path.GetFileName(Plik)));
         string cel = Path.Combine(dokad, "sterownik", "wireguard");
         Oryginal.KopiujBiblioteki(sterownik, cel);
         foreach (string plik in Directory.GetFiles(sterownik, "*.txt")) File.Copy(plik, Path.Combine(cel, Path.GetFileName(plik)), true);   // licencja
-        var dane = new DirectoryInfo(Dane);
-        if (dane.Exists) dane.SetAccessControl(TylkoSystem()); else dane.Create(TylkoSystem());
     }
 
     internal static DirectorySecurity TylkoSystem()

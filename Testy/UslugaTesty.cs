@@ -107,7 +107,7 @@ public sealed class UslugaTesty : IDisposable
     {
         PracaUslugi p = Praca([]);
         p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
-        Directory.CreateDirectory(Path.Combine(_folder, "tunele.dat.tmp"));
+        using var blokada = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
         for (int i = 0; i < 2; i++) Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("b", 1) }));   // ponowienie nie moze udawac sukcesu
         Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
         Assert.Equal("a", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single().Nazwa);
@@ -119,8 +119,7 @@ public sealed class UslugaTesty : IDisposable
         List<string> polaczone = [];
         PracaUslugi p = Praca(polaczone);
         p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1), Sila = true });
-        string tmp = Path.Combine(_folder, "tunele.dat.tmp");
-        Directory.CreateDirectory(tmp);
+        using var blokada = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
         Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
         p.Tyknij();
         Czekaj(() => polaczone.Count == 1);

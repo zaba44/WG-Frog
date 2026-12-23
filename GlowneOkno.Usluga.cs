@@ -133,7 +133,7 @@ partial class GlowneOkno
     {
         if (await Task.Run(StartZWindows.Wlaczony) || _koniec || Zablokowane) return;
         if (!Pytanie.Potwierdz(this, T("Usługa działa w tle i sama nie pokaże ikony przy zegarze. Pokaże ją WG-Frog uruchamiany po zalogowaniu do Windows.\n\nWłączyć uruchamianie po zalogowaniu?", "The service runs in the background and cannot show a tray icon. WG-Frog shows it when it starts after you sign in to Windows.\n\nStart WG-Frog after sign-in?"), T("Włącz", "Turn on"))) return;
-        if (await Wykonaj(() => StartZWindows.Ustaw(true))) _startZWindows = true;
+        if (await Wykonaj(() => StartZWindows.Ustaw(true, Dziennik))) _startZWindows = true;
         else Pytanie.Ostrzez(this, T("Nie udało się zmienić startu z Windows. Szczegóły są w dzienniku.", "Could not change starting with Windows. See the log for details."));
     }
 

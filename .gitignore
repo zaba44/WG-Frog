@@ -16,6 +16,5 @@ FrogVXLAN*.json
 *.uszkodzony
 *.zip
 !sterownik/zrodla/*.zip
-*.json.tmp
-*.wgfrog.tmp
+*.tmp
 tunele.dat*

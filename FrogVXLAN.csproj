@@ -24,9 +24,9 @@
     <Company>Dominik Żabiński</Company>
     <Copyright>© 2026 Dominik Żabiński</Copyright>
     <Description>Klient WireGuard dla Windows z VXLAN-em jako dodatkiem</Description>
-    <Version>0.8.2</Version>
-    <FileVersion>0.8.2.0</FileVersion>
-    <AssemblyVersion>0.8.2.0</AssemblyVersion>
+    <Version>0.8.3</Version>
+    <FileVersion>0.8.3.0</FileVersion>
+    <AssemblyVersion>0.8.3.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="Exists('app.ico')">
@@ -47,6 +47,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Pomoc\*.md" WithCulture="false" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Autostart\WG-Frog-start.exe" LogicalName="WG-Frog-start.exe" />
     <EmbeddedResource Include="Grafika\zaba.png" LogicalName="zaba.png" />
     <EmbeddedResource Include="Grafika\zasobnik\*.png" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="FrogVXLAN.Testy" />

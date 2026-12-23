@@ -118,12 +118,7 @@ public sealed class PracaUslugi
         {
             _dziennik.Enqueue((++_numer, linia));
             if (_dziennik.Count > Linii) _dziennik.Dequeue();
-            try
-            {
-                if (File.Exists(_plikDziennika) && new FileInfo(_plikDziennika).Length > 1 << 20) File.Delete(_plikDziennika);
-                File.AppendAllText(_plikDziennika, linia + Environment.NewLine);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            PlikDziennika.Dopisz(_plikDziennika, linia);
         }
     }
 

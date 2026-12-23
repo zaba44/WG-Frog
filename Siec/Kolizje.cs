@@ -134,17 +134,17 @@ public static class Kolizje
     }
 
     /// <summary>Routery i serwery DNS zwyklych kart.</summary>
-    public static HashSet<IPAddress> Bramy() => Adresy(false);
+    public static HashSet<IPAddress> Bramy(params string[] pominKarty) => Adresy(false, pominKarty);
 
     /// <summary>Adresy, ktorych nie wolno skierowac w tunel: moje wlasne, bramy i serwery DNS zwyklych kart.</summary>
-    public static HashSet<IPAddress> Nietykalne() => Adresy(true);
+    public static HashSet<IPAddress> Nietykalne(params string[] pominKarty) => Adresy(true, pominKarty);
 
-    private static HashSet<IPAddress> Adresy(bool wlasne)
+    private static HashSet<IPAddress> Adresy(bool wlasne, string[] pominKarty)
     {
         var zbior = new HashSet<IPAddress>();
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (ni.OperationalStatus != OperationalStatus.Up) continue;
+            if (ni.OperationalStatus != OperationalStatus.Up || pominKarty.Contains(ni.Name)) continue;
             IPInterfaceProperties w = ni.GetIPProperties();
             if (wlasne) zbior.UnionWith(w.UnicastAddresses.Select(a => a.Address));
             zbior.UnionWith(w.GatewayAddresses.Select(a => a.Address));

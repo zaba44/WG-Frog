@@ -19,14 +19,14 @@ Use the same tunnel in only one program and on one computer at a time. Two with 
 
 ### New version
 
-Click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay. The `sterownik` (driver) folder must be next to the program.
+Click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay, and the copy started after sign-in updates itself. The `sterownik` (driver) folder must be next to the program.
 
 ## List and states
 
 - **Connected**: the server replied within the last 3 minutes.
 - **Connecting…**: the adapter is ready and the program is waiting for the first reply.
-- **Idle**: nothing is being sent. This is normal, the tunnel wakes up with the first traffic.
-- **Server not responding**: data goes out, nothing comes back. Check the internet connection, server address and keys.
+- **Idle**: nothing is being sent, so it is unknown whether the server responds. The first traffic will show.
+- **Server not responding**: data goes out, but nothing has come back for over 20 seconds. Check the internet connection, server address and keys. The program keeps trying to wake the server and notices by itself when it is back. If the tunnel has several servers, you will see which one is silent.
 - **Networks overlap**: the tunnel works, but another connection has the same addresses. Click **Resolve**.
 - **Hung, reconnecting**: the program ends this tunnel and connects it again by itself.
 
@@ -42,7 +42,9 @@ A coloured icon means some tunnel is working, grey means none, and an exclamatio
 
 ### Connecting after sign-in
 
-In **Settings** turn on **Start after signing in to Windows**, and on the tunnel select **Connect at startup**. If you move the program folder, turn this option off and on again.
+In **Settings** turn on **Start after signing in to Windows**, and on the tunnel select **Connect at startup**. If you move the program folder, start the program once from the new location.
+
+Windows then starts the program without asking for permission, so it starts a protected copy from `C:\Program Files\WG-Frog-okno`, which other programs cannot replace. Tunnels, settings and the log stay in the program folder. After you turn this option off, the copy is removed, at the latest the next time you start the program from its own folder. Do that before you delete the folder.
 
 ## Before sign-in
 
@@ -77,6 +79,8 @@ Before connecting, the program compares the tunnel's networks with the local net
 - disconnect the other tunnel,
 - connect anyway or send the whole network through the tunnel.
 
+The **Resolve** button on a running tunnel asks first and disconnects it for a moment only after you choose.
+
 When a tunnel connects automatically, the program uses your previous choice. Without one it does not connect and shows a notification.
 
 ### The tunnel hung
@@ -85,7 +89,7 @@ Every tunnel is a separate process. If it stops responding, the program connects
 
 ### Log
 
-Open the details and log below the tunnel description. It is also in WG-Frog.log next to the program, and the service log is in `C:\Program Files\WG-Frog\dane`. They contain no keys, but they do contain tunnel names and addresses.
+Open the details and log below the tunnel description. It is also in WG-Frog.log next to the program, and the service log is in `C:\Program Files\WG-Frog\dane`. The log also records when the server stops and starts responding. Three older files are kept, for example WG-Frog.1.log. They contain no keys, but they do contain tunnel names and addresses.
 
 ## VXLAN and MikroTik
 
@@ -120,7 +124,7 @@ After setting the password you can add a PIN and choose when the program asks fo
 - The FrogVXLAN adapter, if you use VXLAN. A button in **Settings** removes it.
 - The WireGuard and TAP-Windows6 drivers.
 - Firewall rules named “FrogVXLAN (…)”, only for this program, while the window or the service is running.
-- The task “WG-Frog - start z Windows” in Task Scheduler, if you turn on starting after sign-in.
+- The task “WG-Frog - start z Windows” in Task Scheduler and the folder `C:\Program Files\WG-Frog-okno`, if you turn on starting after sign-in.
 - The WG-Frog service and a folder in Program Files, if a tunnel connects before sign-in.
 
 The files WG-Frog-tunele.json or WG-Frog-sejf.json and WG-Frog.log are created next to the program.

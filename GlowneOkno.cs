@@ -14,7 +14,7 @@ namespace FrogVXLAN;
 
 internal sealed partial class GlowneOkno : Form
 {
-    private static readonly string PlikDziennika = Path.Combine(AppContext.BaseDirectory, "WG-Frog.log");
+    private static string Plik => Path.Combine(Dane.Folder, "WG-Frog.log");
 
     private readonly System.Windows.Forms.Timer _zegar = new() { Interval = 1000 };
     private readonly Magazyn _magazyn = new();
@@ -23,6 +23,9 @@ internal sealed partial class GlowneOkno : Form
     /// <summary>Tunele wlaczone samoczynnie, ktorym sie nie udalo. Zaraz po zalogowaniu czesto nie ma jeszcze internetu.</summary>
     private readonly HashSet<TunelProces> _ponawiane = [];
     private long _ponawiajDo;
+
+    /// <summary>Samoczynne laczenie, o ktorego bledzie juz powiadomilismy.</summary>
+    private readonly HashSet<TunelProces> _zgloszone = [];
     private bool _zajety, _pytanie, _zamykanie, _koniec, _sprawdzanie, _wolnoPokazac;
     private int _tykniecia;
 
@@ -85,6 +88,7 @@ internal sealed partial class GlowneOkno : Form
         });
         await PolaczZUsluga();
         _zegar.Start();
+        _ = OdnowStart();
         foreach (string n in polaczOdRazu)
             if (!_tunele.Any(t => t.Profil.Nazwa.Equals(n, StringComparison.OrdinalIgnoreCase))) Dziennik(T($"Nie ma tunelu o nazwie „{n}”.", $"There is no tunnel named “{n}”."));
         // Te, ktore maja zaufane sieci, polaczy PilnujSieci, gdy juz bedzie wiadomo, gdzie jest komputer.
@@ -106,6 +110,32 @@ internal sealed partial class GlowneOkno : Form
         }
         foreach (TunelProces t in start.Where(t => t.Profil.PilnujeSieci)) t.Regula.Decyzja();
         await PolaczSamoczynnie(start);
+    }
+
+    private Task _kopiowanie = Task.CompletedTask;
+
+    /// <summary>Obok laczenia tuneli, bo kopiowanie trwa kilka sekund.</summary>
+    private async Task OdnowStart()
+    {
+        if (await SprobujStart(() => StartZWindows.Odnow(Dziennik)) is not { } inny) return;
+        Dziennik(T($"Po zalogowaniu Windows uruchamiał starszą kopię programu z {inny} w sposób, który nie był bezpieczny. Usunięto to zadanie z Harmonogramu.", $"After sign-in Windows started an older copy of the program from {inny} in a way that was not safe. That task was removed."));
+        if (_koniec || Zablokowane || !Visible) return;
+        if (Pytanie.Potwierdz(this, T($"Po zalogowaniu Windows uruchamiał starszą kopię programu z folderu {inny}. Tamten sposób nie był bezpieczny, więc został wyłączony.\n\nUruchamiać po zalogowaniu tę wersję, z tunelami z folderu {Dane.Folder}?", $"After sign-in Windows started an older copy of the program from {inny}. That method was not safe, so it was turned off.\n\nStart this version after sign-in, with the tunnels from {Dane.Folder}?"), T("Uruchamiaj", "Start it")))
+            await SprobujStart(() => { StartZWindows.Przejmij(Dziennik); return null; });
+    }
+
+    private async Task<string?> SprobujStart(Func<string?> praca)
+    {
+        Task<string?> t = Task.Run(praca);
+        _kopiowanie = t;
+        try { return await t; }
+        catch (Exception e)
+        {
+            Dziennik(T("BŁĄD startu z Windows: ", "ERROR with starting with Windows: ") + e.Message);
+            if (_koniec) return null;
+            if (Visible) Pytanie.Ostrzez(this, e.Message); else _zasobnik?.Powiadom(T("WG-Frog: start z Windows", "WG-Frog: starting with Windows"), e.Message, true);
+            return null;
+        }
     }
 
     private async Task PolaczSamoczynnie(TunelProces[] tunele)
@@ -165,6 +195,7 @@ internal sealed partial class GlowneOkno : Form
             return;
         }
         await Task.WhenAll(aktywne.Select(t => t.Rozlacz(false)));
+        try { await _kopiowanie; } catch (Exception) { /* blad jest juz w dzienniku */ }   // przerwane w polowie zostawiloby niepelna kopie
         await Task.Run(SystemSieci.UsunReguleWg);
         _koniec = true;
         Close();
@@ -347,20 +378,57 @@ internal sealed partial class GlowneOkno : Form
         catch (Exception e) { Zglos(e.Message); }
         finally { _pytanie = false; }
         if (z == null || samo && (!_ponawiane.Contains(t) || !SiecPozwala(t))) { Odswiez(); return; }
-        Dziennik(T($"[{p.Nazwa}] Łączę…", $"[{p.Nazwa}] Connecting…"));
-        if (t.Usluga is { } u)
-        {
-            try { await u.Ustaw(WpisDla(p), false); }   // zmiany zrobione przed chwila musza ja wyprzedzic
-            catch (InvalidOperationException e) { Zglos(e.Message); return; }
-        }
-        await t.Polacz(z);
-        Odswiez();
+        await Uruchom(t, z);
 
         void Zglos(string blad)
         {
             Dziennik(T($"[{p.Nazwa}] BŁĄD: {blad}", $"[{p.Nazwa}] ERROR: {blad}"));
             if (!samo) Pytanie.Ostrzez(this, T($"„{p.Nazwa}” nie połączono. {blad}", $"“{p.Nazwa}” did not connect. {blad}"));
+            else if (_zgloszone.Add(t) && _magazyn.Ustawienia.PowiadomZerwanie)   // nikt nie patrzy, a proby moga trwac dlugo
+                _zasobnik?.Powiadom(T($"{(Zablokowane ? "Tunel" : p.Nazwa)}: nie połączono", $"{(Zablokowane ? "Tunnel" : p.Nazwa)}: not connected"), Zablokowane ? "" : blad, true);
         }
+    }
+
+    private async Task Uruchom(TunelProces t, Zlecenie z)
+    {
+        Profil p = t.Profil;
+        _zgloszone.Remove(t);
+        Dziennik(T($"[{p.Nazwa}] Łączę…", $"[{p.Nazwa}] Connecting…"));
+        if (t.Usluga is { } u)
+        {
+            try { await u.Ustaw(WpisDla(p), false); }   // zmiany zrobione przed chwila musza ja wyprzedzic
+            catch (InvalidOperationException e)
+            {
+                Dziennik(T($"[{p.Nazwa}] BŁĄD: {e.Message}", $"[{p.Nazwa}] ERROR: {e.Message}"));
+                Pytanie.Ostrzez(this, T($"„{p.Nazwa}” nie połączono. {e.Message}", $"“{p.Nazwa}” did not connect. {e.Message}"));
+                return;
+            }
+        }
+        await t.Polacz(z);
+        Odswiez();
+    }
+
+    /// <summary>
+    /// Najpierw pytanie, potem rozlaczenie. Kto pracuje zdalnie przez ten tunel, po rozlaczeniu nie zobaczylby juz pytania,
+    /// a rezygnacja ma zostawic wszystko, jak bylo.
+    /// </summary>
+    private async Task Rozwiaz(TunelProces t)
+    {
+        if (Zajety || _pytanie) return;
+        if (!t.Aktywny) { await Polacz(t, zapytaj: true); return; }
+        Zlecenie? z = null;
+        _pytanie = true;
+        try { z = await Przygotuj(t, false, true); }
+        catch (Exception e)
+        {
+            string blad = e is CryptographicException ? NieDaSieOdczytac : e.Message;
+            Dziennik(T($"[{t.Profil.Nazwa}] BŁĄD: {blad}", $"[{t.Profil.Nazwa}] ERROR: {blad}"));
+            Pytanie.Ostrzez(this, blad);
+        }
+        finally { _pytanie = false; }
+        if (z == null || !_tunele.Contains(t)) { Odswiez(); return; }
+        if (t.Aktywny) await Rozlacz(t, false);
+        await Uruchom(t, z);
     }
 
     /// <summary>Sprawdza kolizje i pyta, co z nimi zrobic. Null = nie laczymy.</summary>
@@ -390,6 +458,7 @@ internal sealed partial class GlowneOkno : Form
             catch (NierozstrzygnietaKolizja)
             {
                 _ponawiane.Remove(t);
+                _zgloszone.Add(t);
                 _zasobnik?.Powiadom(T($"{(Zablokowane ? "Tunel" : p.Nazwa)}: nie połączono", $"{(Zablokowane ? "Tunnel" : p.Nazwa)}: not connected"), T("Sieci się pokrywają z innym połączeniem. Włącz ten tunel ręcznie i wybierz, co zrobić.", "Its networks overlap with another connection. Turn this tunnel on manually and choose what to do."), true);
                 throw;
             }
@@ -409,11 +478,18 @@ internal sealed partial class GlowneOkno : Form
         List<IPNetwork> trasy = p.Trasy(k);
         z.Dns = p.Vxlan == null || !p.TylkoVxlan;
         IPNetwork[] adresy = [.. k.Adresy.Select(a => a.Siec)];
+        // Przy "Rozwiaz" tunel jeszcze dziala, a wlasne trasy i siec za VXLAN-em nie sa kolizja.
+        string[] swoje = t.Aktywny && p.Vxlan != null ? [t.Karta, InstalatorKarty.NazwaKarty] : [t.Karta];
         List<SiecZajeta> zajete = [];
         HashSet<IPAddress> nietykalne = [], bramy = [];
-        if (!await Wykonaj(() => (zajete, nietykalne, bramy) = (Kolizje.Zajete(t.Karta), Kolizje.Nietykalne(), Kolizje.Bramy()))) return null;
+        if (!await Wykonaj(() => (zajete, nietykalne, bramy) = (Kolizje.Zajete(swoje), Kolizje.Nietykalne(swoje), Kolizje.Bramy(swoje)))) return null;
 
         List<Kolizja> kolizje = Kolizje.Nowego(trasy, adresy, zajete);
+        if (zapytaj && t.Aktywny && kolizje.Count == 0)
+        {
+            Pytanie.Zadaj(this, T("Sieci już się nie pokrywają, więc nie ma czego zmieniać.", "The networks no longer overlap, so there is nothing to change."), false, "OK");
+            return null;
+        }
         bool byla = kolizje.Count > 0 && kolizje.All(x => x.KluczZgody(bramy) is { } klucz && p.CalaSiec.Contains(klucz));
         if (!zapytaj)
         {
@@ -430,9 +506,12 @@ internal sealed partial class GlowneOkno : Form
             Pokaz();   // tunel mogl byc wlaczony z ikony przy zegarze
             var ekran = new StronaKolizji(p.Nazwa, kolizje, propozycje, SprawdzAdresy, byla || kolizje.All(x => x.KluczZgody(bramy) is { } klucz && !klucz.EndsWith("+router")));
             if (!Przejdz(ekran)) return null;
+            bool odblokowane = _odblokowane;
             (Decyzja Decyzja, List<IPAddress> Adresy)? wybor = await ekran.Wynik;
             if (_strona is StronaKolizji) PokazGlowna(false);
-            if (wybor is not { } w) { Dziennik(T($"[{p.Nazwa}] Nie połączono.", $"[{p.Nazwa}] Not connected.")); return null; }
+            if (wybor is not { } w) { Dziennik(t.Aktywny ? T($"[{p.Nazwa}] Nic nie zmieniono, tunel działa dalej.", $"[{p.Nazwa}] Nothing changed; the tunnel keeps running.") : T($"[{p.Nazwa}] Nie połączono.", $"[{p.Nazwa}] Not connected.")); return null; }
+            // Zgoda sprzed blokady nie dotyczy tego, kto odpowiedzial po niej.
+            if (odblokowane && !_odblokowane && !Wolno(TrzebaPytac(Czynnosc.Laczenie, t) || t.Aktywny && TrzebaPytac(Czynnosc.Rozlaczanie, t), T("Połączenie tunelu", "Connecting the tunnel"))) return null;
             string[] klucze = [.. kolizje.Select(x => x.KluczZgody(bramy)).OfType<string>().Distinct()];
             if (klucze.Length > 0)
             {
@@ -448,7 +527,7 @@ internal sealed partial class GlowneOkno : Form
                     Zapisz();
                     break;
                 case Decyzja.RozlaczInne:
-                    if (!WolnoRozlaczyc([.. _tunele.Where(x => x.Aktywny && kolizje.Any(k2 => k2.Zajeta.Karta == x.Karta))])) return null;
+                    if (!WolnoRozlaczyc([.. _tunele.Where(x => MozeDzialac(x) && kolizje.Any(k2 => k2.Zajeta.Karta == x.Karta))])) return null;
                     foreach (SiecZajeta s in kolizje.Select(x => x.Zajeta).DistinctBy(s => s.Karta))
                     {
                         if (s.Kto == Wlasciciel.AplikacjaWireGuard)
@@ -585,11 +664,7 @@ internal sealed partial class GlowneOkno : Form
         }
         _linie.Add($"{DateTime.Now:HH:mm:ss}  {tekst}");
         if (_linie.Count > 400) _linie.RemoveRange(0, 100);
-        try
-        {
-            if (File.Exists(PlikDziennika) && new FileInfo(PlikDziennika).Length > 1 << 20) File.Delete(PlikDziennika);
-            File.AppendAllText(PlikDziennika, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {tekst}{Environment.NewLine}");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* folder tylko do odczytu */ }
+        string linia = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {tekst}";
+        Dane.Jako(() => PlikDziennika.Dopisz(Plik, linia));
     }
 }

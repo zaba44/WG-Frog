@@ -12,7 +12,7 @@ internal sealed partial class Zasobnik : IDisposable
     private readonly NotifyIcon _ikona = new();
     private readonly IOkno _okno;
     private readonly Action _pokaz, _zakoncz, _rozlaczWszystkie;
-    private readonly Dictionary<TunelProces, Pamiec> _pamiec = [];
+    private readonly Dictionary<TunelProces, Straznik> _pamiec = [];
     private readonly Icon?[] _obrazy = new Icon?[3];
     private Dymek? _dymek;
     private int _stan = -1;
@@ -25,12 +25,6 @@ internal sealed partial class Zasobnik : IDisposable
     private int _proby = Prob, _sekundy;
     private bool _ponawiana;
     private (string Tytul, string Tekst, bool Uwaga)? _czeka;
-
-    private sealed class Pamiec
-    {
-        public bool Potwierdzony, Zgloszony;
-        public int Zle;
-    }
 
     public Zasobnik(IOkno okno, Action pokaz, Action rozlaczWszystkie, Action zakoncz, Action<string> dziennik)
     {
@@ -126,27 +120,27 @@ internal sealed partial class Zasobnik : IDisposable
         if (u != null) foreach (TunelProces t in _okno.Tunele) Pilnuj(t, u);
     }
 
-    /// <summary>
-    /// Zerwanie zglaszamy raz, gdy potwierdzony wczesniej tunel od trzech sekund nie dziala, a powrot tylko po zgloszonym zerwaniu.
-    /// Wolane co sekunde.
-    /// </summary>
     private void Pilnuj(TunelProces t, Ustawienia u)
     {
-        if (!_pamiec.TryGetValue(t, out Pamiec? p)) _pamiec[t] = p = new Pamiec();
+        if (!_pamiec.TryGetValue(t, out Straznik? s)) _pamiec[t] = s = new Straznik();
         string nazwa = _okno.Zablokowane ? T("Tunel", "Tunnel") : t.Profil.Nazwa;   // powiadomienie widzi kazdy przed ekranem
-        switch (t.Widok)
+        Zdarzenie z = s.Ocen(t.Widok, Form.ActiveForm != null);
+        switch (z)
         {
-            case Widok.Polaczony:
-                if (p.Zgloszony && u.PowiadomPowrot) Powiadom(T($"{nazwa}: połączenie wróciło", $"{nazwa}: connection restored"), T("Serwer znowu odpowiada.", "The server is responding again."), false);
-                (p.Potwierdzony, p.Zgloszony, p.Zle) = (true, false, 0);
+            case Zdarzenie.Zerwane or Zdarzenie.NieUdaloSie when u.PowiadomZerwanie:
+                string powod = t.Widok switch
+                {
+                    Widok.Blad => _okno.Zablokowane ? "" : t.Blad,
+                    Widok.Zawieszony => T("Proces tunelu się zawiesił, łączę ponownie.", "The tunnel process hung, reconnecting."),
+                    _ => T("Serwer nie odpowiada", "The server is not responding") + (t.Stan is { Milczy.Length: > 0 } m && !_okno.Zablokowane ? $": {m.Milczy}." : "."),
+                };
+                Powiadom(z == Zdarzenie.Zerwane ? T($"{nazwa}: połączenie zerwane", $"{nazwa}: connection lost") : T($"{nazwa}: nie połączono", $"{nazwa}: not connected"), powod, true);
                 break;
-            case Widok.Rozlaczony or Widok.Rozlacza:
-                (p.Potwierdzony, p.Zgloszony, p.Zle) = (false, false, 0);
+            case Zdarzenie.Wrocilo when u.PowiadomPowrot:
+                Powiadom(T($"{nazwa}: połączenie wróciło", $"{nazwa}: connection restored"), T("Serwer znowu odpowiada.", "The server is responding again."), false);
                 break;
-            case Widok.NieOdpowiada or Widok.Zawieszony or Widok.Blad when p.Potwierdzony && !p.Zgloszony && ++p.Zle == 3:
-                p.Zgloszony = true;
-                if (u.PowiadomZerwanie)
-                    Powiadom(T($"{nazwa}: połączenie zerwane", $"{nazwa}: connection lost"), t.Widok switch { Widok.Blad => _okno.Zablokowane ? "" : t.Blad, Widok.Zawieszony => T("Proces tunelu się zawiesił, łączę ponownie.", "The tunnel process hung, reconnecting."), _ => T("Serwer nie odpowiada.", "The server is not responding.") }, true);
+            case Zdarzenie.Polaczone when u.PowiadomPowrot:
+                Powiadom(T($"{nazwa}: połączono", $"{nazwa}: connected"), T("Serwer odpowiedział.", "The server replied."), false);
                 break;
         }
     }

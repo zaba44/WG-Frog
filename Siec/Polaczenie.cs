@@ -26,6 +26,7 @@ public sealed class Polaczenie : IDisposable
     private string _adres = "";
     private bool _zamkniete;
 
+    public int Mtu { get; }
     public Liczniki Liczniki => _tunel.Liczniki;
 
     /// <summary>Trwa do kilku sekund - wywolywac poza watkiem okna.</summary>
@@ -52,7 +53,7 @@ public sealed class Polaczenie : IDisposable
         dziennik(T($"Droga do {_vtep}: {trasa.Nazwa} ({trasa.Opis}), mój adres {trasa.Droga.AdresLokalny}.", $"Route to {_vtep}: {trasa.Nazwa} ({trasa.Opis}), my address {trasa.Droga.AdresLokalny}."));
         if (!trasa.WireGuard)
             dziennik(T("UWAGA: ta droga nie prowadzi przez WireGuard, więc ruch w tunelu nie jest szyfrowany. W domu do testu to wystarczy, poza domem nie.", "WARNING: this route does not go through WireGuard, so the traffic is not encrypted. That is fine for a test at home, but not elsewhere."));
-        int mtu = cfg.Mtu != 0 ? cfg.Mtu : Math.Min(1500, (trasa.Mtu == 0 ? 1420 : trasa.Mtu) - Vxlan.Narzut);
+        int mtu = Mtu = cfg.Mtu != 0 ? cfg.Mtu : Math.Min(1500, (trasa.Mtu == 0 ? 1420 : trasa.Mtu) - Vxlan.Narzut);
         if (trasa.Mtu != 0 && trasa.Mtu < mtu + Vxlan.Narzut)
             dziennik(T($"UWAGA: MTU {mtu} nie mieści się w {trasa.Nazwa} (MTU {trasa.Mtu}). Pełne pakiety będą dzielone; ustaw najwyżej {trasa.Mtu - Vxlan.Narzut}.", $"WARNING: MTU {mtu} does not fit in {trasa.Nazwa} (MTU {trasa.Mtu}). Full packets will be fragmented; set at most {trasa.Mtu - Vxlan.Narzut}."));
 

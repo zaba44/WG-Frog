@@ -24,7 +24,7 @@ Potrafi też dołączyć do tunelu WireGuard most warstwy 2 (L2) przez VXLAN do 
 
 ## Instalacja
 
-1. Pobierz plik .zip z [Releases](https://github.com/zaba44/WG-Frog/releases) i rozpakuj go do stałego folderu, na przykład `C:\Narzedzia\WG-Frog`. Nie wybieraj `C:\Program Files\WG-Frog`, bo tam swoją kopię trzyma usługa Windows.
+1. Pobierz plik .zip z [Releases](https://github.com/zaba44/WG-Frog/releases) i rozpakuj go do stałego folderu, na przykład `C:\Narzedzia\WG-Frog`. Nie wybieraj folderu w `C:\Program Files`. Program trzyma tam własne kopie dla usługi i startu po zalogowaniu.
 2. Uruchom `WG-Frog.exe`. Folder `sterownik` musi zostać obok niego.
 
 Program wymaga uprawnień administratora, bo zakłada karty sieciowe. Nie ma podpisu cyfrowego, więc Windows pokaże „Nieznany wydawca”, a SmartScreen może ostrzec. Sumę kontrolną SHA-256 pliku porównasz z tą na stronie wydania.
@@ -46,7 +46,7 @@ Oba składniki są w folderze `sterownik`, a ich źródła i licencje opisuje [N
 ## Warto wiedzieć
 
 - Nie ma blokady ruchu poza tunelem: gdy tunel z całym internetem się rozłączy, ruch idzie zwykłą drogą.
-- Program działa z prawami administratora z folderu, do którego go rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Usługa działa z folderu chronionego.
+- Program działa z prawami administratora z folderu, do którego go rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Przy ręcznym uruchomieniu Windows pyta o zgodę. Usługa i start po zalogowaniu, które działają bez pytania, używają kopii z folderu chronionego.
 - Program nie wysyła żadnych statystyk i nie sprawdza aktualizacji.
 - Dziennik i lista nazw tuneli są otwartym tekstem. Zanim dołączysz dziennik do zgłoszenia, usuń z niego prywatne nazwy i adresy.
 - Problemy z bezpieczeństwem zgłaszaj prywatnie przez **Security → Report a vulnerability** na GitHubie, a nie w publicznym zgłoszeniu.

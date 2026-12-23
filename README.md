@@ -24,7 +24,7 @@ It can also add a Layer 2 (L2) VXLAN bridge to MikroTik RouterOS 7 over a WireGu
 
 ## Install
 
-1. Download the .zip file from [Releases](https://github.com/zaba44/WG-Frog/releases) and unpack it to a permanent folder, for example `C:\Tools\WG-Frog`. Do not use `C:\Program Files\WG-Frog`: the Windows service keeps its own copy there.
+1. Download the .zip file from [Releases](https://github.com/zaba44/WG-Frog/releases) and unpack it to a permanent folder, for example `C:\Tools\WG-Frog`. Do not use a folder in `C:\Program Files`: the program keeps its own copies there for the service and for starting after sign-in.
 2. Start `WG-Frog.exe`. The `sterownik` (driver) folder must stay next to it.
 
 The program needs administrator rights, because it creates network adapters. It is not code-signed, so Windows will show “Unknown publisher” and SmartScreen may warn you. You can compare the file's SHA-256 checksum with the one on the release page.
@@ -46,7 +46,7 @@ Both components are in the `sterownik` (driver) folder, with their sources and l
 ## Good to know
 
 - There is no kill switch: when a tunnel for all traffic disconnects, traffic takes the normal route.
-- The program runs with administrator rights from the folder you put it in. Any program that can change files in that folder, including other programs on your account, could gain those rights. Do not keep it in a shared folder. The service runs from a protected folder.
+- The program runs with administrator rights from the folder you put it in. Any program that can change files in that folder, including other programs on your account, could gain those rights. Do not keep it in a shared folder. Windows asks for permission when you start it manually. The service and the start after sign-in, which run without asking, use copies in protected folders.
 - The program has no telemetry and does not check for updates.
 - Logs and the list of tunnel names are plain text. Remove private names and addresses before you attach a log to an issue.
 - Report security problems privately through **Security → Report a vulnerability** on GitHub, not in a public issue.
@@ -59,6 +59,8 @@ You need the .NET 10 SDK on Windows.
 dotnet publish FrogVXLAN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o output/standalone/x64
 dotnet test Testy/FrogVXLAN.Testy.csproj
 ```
+
+`Autostart/WG-Frog-start.exe` is a small C launcher built from `Autostart/start.c`. Rebuild it with `Autostart/buduj.bat` (needs Visual Studio Build Tools with C++) only if you change it.
 
 The code and its comments are in Polish. Every text shown to the user is written in both languages in the same place: `T("polski", "English")`.
 

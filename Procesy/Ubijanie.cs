@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using FrogVXLAN.Siec;
+using FrogVXLAN.Usluga;
+using FrogVXLAN.Zabezpieczenia;
 
 namespace FrogVXLAN.Procesy;
 
@@ -23,8 +25,11 @@ public static class Ubijanie
         catch (Win32Exception) { return false; }
     }
 
-    /// <summary>Inne procesy tego samego pliku exe. Wolac, gdy wiadomo, ze drugie okno nie dziala.</summary>
-    public static List<int> Pozostale() => Procesy(Environment.ProcessPath!);
+    /// <summary>
+    /// Inne procesy tego programu: z tego samego pliku i z drugiego miejsca, z ktorego moglo dzialac poprzednie okno (folder programu
+    /// albo kopia startujaca z Windows). Wolac, gdy wiadomo, ze drugie okno nie dziala.
+    /// </summary>
+    public static List<int> Pozostale() => [.. Procesy(Environment.ProcessPath!), .. Procesy(StartZWindows.ToJa ? Path.Combine(Dane.Folder, "WG-Frog.exe") : StartZWindows.Plik)];
 
     /// <summary>Usluga dziala z wlasnego pliku, wiec sprzatanie po oknie jej nie rusza.</summary>
     public static List<int> Procesy(string plik)

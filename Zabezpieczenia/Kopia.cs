@@ -46,7 +46,8 @@ public sealed class Kopia
             ZaufaneSieci = [.. (sieci ?? []).Where(s => p.NieWSieciach.Contains(s.Id))] })];
         byte[] sol = RandomNumberGenerator.GetBytes(Szyfr.DlugoscSoli);
         var k = new Kopia { Rodzaj = Format, Wersja = 1, Sol = sol, Iteracje = iteracje, Dane = Szyfr.Szyfruj(Szyfr.ZHasla(haslo, sol, iteracje), JsonSerializer.SerializeToUtf8Bytes(wpisy, Json.Default.ListWpisKopii), Opis) };
-        ZapisPliku.Calosc(plik, JsonSerializer.SerializeToUtf8Bytes(k, Json.Default.Kopia));
+        byte[] dane = JsonSerializer.SerializeToUtf8Bytes(k, Json.Default.Kopia);
+        Zabezpieczenia.Dane.Jako(() => ZapisPliku.Calosc(plik, dane));
     }
 
     /// <summary>InvalidDataException, gdy to nie jest kopia WG-Frog.</summary>
@@ -83,7 +84,8 @@ public sealed class Kopia
                 using Stream s = zip.CreateEntry(nazwa + ".conf").Open();
                 s.Write(Conf(p));
             }
-        ZapisPliku.Calosc(plik, pamiec.ToArray());
+        byte[] dane = pamiec.ToArray();
+        Zabezpieczenia.Dane.Jako(() => ZapisPliku.Calosc(plik, dane));
     }
 
     public static byte[] Conf(Profil p) => new UTF8Encoding(false).GetBytes(p.Tekst.TrimEnd().ReplaceLineEndings("\r\n") + "\r\n");

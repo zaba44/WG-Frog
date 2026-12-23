@@ -6,6 +6,7 @@ using FrogVXLAN.Kontrolki;
 using FrogVXLAN.Okna;
 using FrogVXLAN.Procesy;
 using FrogVXLAN.Siec;
+using FrogVXLAN.Usluga;
 using FrogVXLAN.WireGuard;
 using Xunit;
 
@@ -15,20 +16,20 @@ namespace FrogVXLAN.Testy;
 public class WygladTesty
 {
     [Theory]
-    [InlineData(Faza.Rozlaczony, false, null, 0, null, null, Widok.Rozlaczony)]
-    [InlineData(Faza.Laczenie, false, null, 0, null, null, Widok.Laczy)]
-    [InlineData(Faza.Laczenie, true, null, 0, null, null, Widok.Zawieszony)]
-    [InlineData(Faza.NieOdpowiada, false, 5L, 99, 1L, 1L, Widok.Zawieszony)]
-    [InlineData(Faza.Polaczony, false, null, 3, 1L, null, Widok.Laczy)]              // jeszcze czekamy na pierwsza odpowiedz
-    [InlineData(Faza.Polaczony, false, null, 20, 1L, null, Widok.NieOdpowiada)]
-    [InlineData(Faza.Polaczony, false, null, 900, 500L, null, Widok.NieOdpowiada)]   // WireGuard przestal probowac, ale nigdy nie odpowiedzial
-    [InlineData(Faza.Polaczony, false, null, 20, null, null, Widok.Bezczynny)]       // nic nie wyszlo, wiec nikt nie mial odpowiadac
-    [InlineData(Faza.Polaczony, false, 179L, 900, 1L, 60L, Widok.Polaczony)]
-    [InlineData(Faza.Polaczony, false, 180L, 900, 1L, 60L, Widok.NieOdpowiada)]
-    [InlineData(Faza.Polaczony, false, 600L, 900, 1L, 0L, Widok.Bezczynny)]          // odpowiedz przyszla po wyslaniu
-    [InlineData(Faza.Polaczony, false, 600L, 900, 400L, 500L, Widok.Bezczynny)]      // od dawna cisza
-    public void Ocenia_stan(Faza f, bool ponownie, long? uzgodnienie, long odStartu, long? odWyslania, long? odOdbioru, Widok wynik) =>
-        Assert.Equal(wynik, Ocena.Stan(f, ponownie, true, uzgodnienie, odStartu, odWyslania, odOdbioru));
+    [InlineData(Faza.Rozlaczony, false, null, 0, null, false, Widok.Rozlaczony)]
+    [InlineData(Faza.Laczenie, false, null, 0, null, false, Widok.Laczy)]
+    [InlineData(Faza.Laczenie, true, null, 0, null, false, Widok.Zawieszony)]
+    [InlineData(Faza.NieOdpowiada, false, 5L, 99, 1L, false, Widok.Zawieszony)]
+    [InlineData(Faza.Polaczony, false, null, 3, 1L, false, Widok.Laczy)]              // jeszcze czekamy na pierwsza odpowiedz
+    [InlineData(Faza.Polaczony, false, null, 20, 1L, false, Widok.NieOdpowiada)]
+    [InlineData(Faza.Polaczony, false, null, 900, 500L, false, Widok.NieOdpowiada)]   // WireGuard przestal probowac, ale nigdy nie odpowiedzial
+    [InlineData(Faza.Polaczony, false, null, 20, null, false, Widok.Bezczynny)]       // nic nie wyszlo, wiec nikt nie mial odpowiadac
+    [InlineData(Faza.Polaczony, false, 179L, 900, 1L, false, Widok.Polaczony)]
+    [InlineData(Faza.Polaczony, false, 40L, 900, 1L, true, Widok.NieOdpowiada)]       // uzgodnienie swieze, ale serwer juz milczy
+    [InlineData(Faza.Polaczony, false, 600L, 900, 400L, true, Widok.NieOdpowiada)]    // alarm nie gasnie od samej ciszy
+    [InlineData(Faza.Polaczony, false, 600L, 900, 400L, false, Widok.Bezczynny)]
+    public void Ocenia_stan(Faza f, bool ponownie, long? uzgodnienie, long odStartu, long? odWyslania, bool milczy, Widok wynik) =>
+        Assert.Equal(wynik, Ocena.Stan(f, ponownie, true, uzgodnienie, odStartu, odWyslania, milczy));
 
     [Fact]
     public void Pomiar_liczy_predkosc_i_przerwy()
@@ -53,7 +54,7 @@ public class WygladTesty
     [Fact]
     public void Zadanie_startu_jest_poprawnym_xml()
     {
-        var x = System.Xml.Linq.XDocument.Parse(StartZWindows.Xml("S-1-5-21-1", @"C:\A & B\WG-Frog.exe").Replace("UTF-16", "UTF-8"));
+        var x = System.Xml.Linq.XDocument.Parse(StartZWindows.Xml("S-1-5-21-1", @"C:\A & B\WG-Frog.exe", StartZWindows.Argumenty(@"D:\Moje & Twoje\WG-Frog\")).Replace("UTF-16", "UTF-8"));
         Assert.Contains(x.Descendants(), e => e.Name.LocalName == "Command" && e.Value == @"C:\A & B\WG-Frog.exe");
         Assert.Contains(x.Descendants(), e => e.Name.LocalName == "RunLevel" && e.Value == "HighestAvailable");
     }
@@ -92,7 +93,7 @@ public class WygladTesty
         t.Faza = faza;
         t.UstawOd(DateTime.Now.AddMinutes(-37 * nr));
         if (faza is Faza.Polaczony or Faza.NieOdpowiada)
-            t.Stan = new StanTunelu { Uzgodnienie = uzgodnienie, Odebrane = odebrane, Wyslane = wyslane, Mtu = 1420, KluczPubliczny = klucz, Vxlan = vxlan ? "Działa" : null, VxlanDziala = vxlan && uzgodnienie < 180, VxlanAdres = vxlan ? "10.82.0.12/24" : "", VxlanLiczniki = "wysłane 820, odebrane 615" };
+            t.Stan = new StanTunelu { Uzgodnienie = uzgodnienie, Odebrane = odebrane, Wyslane = wyslane, Mtu = 1420, VxlanMtu = vxlan ? 1370 : 0, KluczPubliczny = klucz, Vxlan = vxlan ? "Działa" : null, VxlanDziala = vxlan && uzgodnienie < 180, VxlanAdres = vxlan ? "10.82.0.12/24" : "", VxlanLiczniki = "wysłane 820, odebrane 615" };
         return t;
     }
 

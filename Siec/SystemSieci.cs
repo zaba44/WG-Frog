@@ -56,6 +56,17 @@ public static unsafe partial class SystemSieci
         return new Trasa(new Droga(moj, indeks), ni?.Name ?? T($"interfejs {indeks}", $"interface {indeks}"), ni?.Description ?? "", mtu);
     }
 
+    /// <summary>Sama odpowiedz, bez szukania karty, bo pyta o to co sekunde kazdy tunel.</summary>
+    public static bool JestTrasa(IPAddress cel)
+    {
+        byte* adres = stackalloc byte[28], zrodlo = stackalloc byte[28], wiersz = stackalloc byte[104];
+        bool v4 = cel.AddressFamily == AddressFamily.InterNetwork;
+        new Span<byte>(adres, 28).Clear();
+        *(ushort*)adres = (ushort)cel.AddressFamily;
+        cel.TryWriteBytes(new Span<byte>(adres + (v4 ? 4 : 8), v4 ? 4 : 16), out _);
+        return GetBestRoute2(null, 0, null, adres, 0, wiersz, zrodlo) == 0;
+    }
+
     public static NetworkInterface? ZnajdzInterfejs(int indeks)
     {
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())

@@ -59,7 +59,7 @@ internal sealed class KartaPolaczenia : Karta
         long? u = t.Widok == Widok.Polaczony ? t.Stan?.Uzgodnienie : null;
         if (!inny && u < _uzgodnienie && _animacje) _puls = Environment.TickCount64;
         _uzgodnienie = u;
-        string teraz = string.Join('|', t.Profil.Id, t.Widok, t.Faza, t.Stan?.Uzgodnienie, t.VxlanDziala, t.Stan?.VxlanAdres, t.Stan?.Mtu, t.Blad, t.Profil.Vxlan?.Vni, t.Profil.Most, t.Konce, t.ZaufanaTeraz);
+        string teraz = string.Join('|', t.Profil.Id, t.Widok, t.Faza, t.Stan?.Uzgodnienie, t.VxlanDziala, t.Stan?.VxlanAdres, t.Stan?.Mtu, t.Stan?.VxlanMtu, t.Stan?.Milczy, t.Stan?.Cisza, t.Blad, t.Profil.Vxlan?.Vni, t.Profil.Most, t.Konce, t.ZaufanaTeraz);
         if (teraz != _narysowane)
         {
             _narysowane = teraz;
@@ -82,8 +82,9 @@ internal sealed class KartaPolaczenia : Karta
         return t.Widok switch
         {
             Widok.Polaczony => (T("Połączenie potwierdzone", "Connection confirmed"), T($"Serwer odpowiedział {Stany.Czas(u ?? 0)} temu.", $"The server replied {Stany.Czas(u ?? 0)} ago.")),
-            Widok.Bezczynny => (T("Bezczynny", "Idle"), u is { } s ? T($"Brak ruchu, to normalne. Ostatnia odpowiedź serwera {Stany.Czas(s)} temu.", $"No traffic, which is normal. The server last replied {Stany.Czas(s)} ago.") : T("Tunel jest włączony, ale jeszcze nic przez niego nie szło.", "The tunnel is on, but nothing has gone through it yet.")),
+            Widok.Bezczynny => (T("Bezczynny", "Idle"), u is { } s ? T($"Bez ruchu nie wiadomo, czy serwer odpowiada. Ostatnia odpowiedź {Stany.Czas(s)} temu.", $"Without traffic it is unknown whether the server responds. Last reply {Stany.Czas(s)} ago.") : T("Tunel jest włączony, ale jeszcze nic przez niego nie szło.", "The tunnel is on, but nothing has gone through it yet.")),
             Widok.Laczy => (T("Łączę…", "Connecting…"), t.Faza == Faza.Polaczony ? T("Karta gotowa. Czekam na odpowiedź serwera.", "The adapter is ready. Waiting for the server to reply.") : T("Zakładam kartę tunelu.", "Creating the tunnel adapter.")),
+            Widok.NieOdpowiada when t.Stan is { Milczy.Length: > 0, InneOdpowiadaja: true } m => (T("Jeden z serwerów nie odpowiada", "One of the servers is not responding"), T($"{m.Milczy} milczy od {Stany.Czas(m.Cisza)}. Pozostałe odpowiadają.", $"{m.Milczy} has been silent for {Stany.Czas(m.Cisza)}. The others respond.")),
             Widok.NieOdpowiada => (T("Serwer nie odpowiada", "Server not responding"), (u is { } s2 ? T($"Ostatnia odpowiedź {Stany.Czas(s2)} temu. ", $"Last reply {Stany.Czas(s2)} ago. ") : "") + T("Sprawdź internet, adres serwera i klucze.", "Check the internet connection, server address and keys.")),
             Widok.Zawieszony => (T("Zawiesił się, łączę ponownie", "Hung, reconnecting"), T("Proces tunelu przestał działać. Uruchamiam go od nowa.", "The tunnel process stopped working. Starting it again.")),
             Widok.Rozlacza => (T("Rozłączam…", "Disconnecting…"), T("Zamykam kartę tunelu.", "Closing the tunnel adapter.")),
@@ -110,9 +111,18 @@ internal sealed class KartaPolaczenia : Karta
 
         int linia = Height - S(52), k = S(16), wys = S(51);
         using (var p = new Pen(Obrys)) g.DrawLine(p, S(16), linia, Width - S(16), linia);
-        if (ZWg) k = Pisz(g, t.Stan is { Mtu: > 0 } m ? $"MTU {m.Mtu}" : "MTU —", F(13), Tekst, k, linia + 1, wys) + S(12);
+        if (ZWg || t.Stan is { VxlanMtu: > 0 }) k = Pisz(g, Mtu(t), F(13), Tekst, k, linia + 1, wys) + S(12);
         if (ZVxlan)
-            Pisz(g, "VXLAN · " + (!t.Aktywny ? T("wyłączony", "off") : t.VxlanDziala ? T("działa", "working") : T("czeka na router", "waiting for router")), F(13, 1), Tekst, k, linia + 1, wys, _mikrotik.Left - k - S(8));
+            Pisz(g, "VXLAN " + (!t.Aktywny ? T("wyłączony", "off") : t.VxlanDziala ? T("działa", "working") : T("czeka na router", "waiting for router")), F(13, 1), Tekst, k, linia + 1, wys, _mikrotik.Left - k - S(8));
+    }
+
+    /// <summary>Kazda warstwa ma wlasne MTU, wiec przy liczbie musi byc napisane, czyja jest.</summary>
+    internal static string Mtu(TunelProces t)
+    {
+        List<string> w = [];
+        if (t.Stan is { Mtu: > 0 } a) w.Add($"WireGuard {a.Mtu}");
+        if (t.Stan is { VxlanMtu: > 0 } b) w.Add($"VXLAN {b.VxlanMtu}");
+        return "MTU: " + (w.Count == 0 ? "—" : string.Join(" · ", w));
     }
 
     private void RysujZnak(Graphics g, TunelProces t)

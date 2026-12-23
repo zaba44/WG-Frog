@@ -19,6 +19,7 @@ public sealed class TunelWg : IDisposable
     private long _nastepneSprawdzenie;
     private int _szukanie;
     private readonly List<Wezel> _budzone;
+    private readonly Czujnosc _czujnosc = new();
 
     public int Mtu { get; }
     public int Indeks { get; }
@@ -117,14 +118,37 @@ public sealed class TunelWg : IDisposable
     public List<StanWezla> Stan()
     {
         List<StanWezla> stan = _karta.Odczytaj().Wezly;
+        _czujnosc.Dodaj(stan, Environment.TickCount64, w => w.Endpoint is { } e && !SystemSieci.JestTrasa(e.Address));
         _budzone.RemoveAll(w =>
         {
-            if (stan.Find(s => s.Klucz == Convert.ToBase64String(w.KluczPubliczny))?.Uzgodnienie == null) return false;
-            _karta.ZmienKeepalive(w.KluczPubliczny, 0);   // jak w konfiguracji
-            return true;
+            string klucz = Convert.ToBase64String(w.KluczPubliczny);
+            if (stan.Find(s => s.Klucz == klucz)?.Uzgodnienie == null || _czujnosc.Milczy(klucz) != null) return false;
+            return Keepalive(w, 0);   // jak w konfiguracji
         });
+        // Serwer, ktory zamilkl, budzimy tak samo jak przy laczeniu. Bez tego powrot byloby widac dopiero, gdy cos znowu wysle dane.
+        foreach (Wezel w in _cfg.Wezly.Where(w => w.Keepalive == 0 && w.Host.Length > 0 && !_budzone.Contains(w) && _czujnosc.Milczy(Convert.ToBase64String(w.KluczPubliczny)) != null))
+        {
+            if (Keepalive(w, WireGuardNt.Pobudka)) _budzone.Add(w);
+        }
         PilnujAdresow(stan);
         return stan;
+
+        // Odczyt sie udal, wiec nieudana zmiana nie moze udawac zawieszonego tunelu. Sprobujemy za sekunde.
+        bool Keepalive(Wezel w, int sekundy)
+        {
+            try { _karta.ZmienKeepalive(w.KluczPubliczny, sekundy); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
+
+    /// <summary>Serwer, ktory najdluzej nie odpowiada. Wezel bez Endpointu laczy sie sam, kiedy chce, wiec jego cisza to nie blad.</summary>
+    /// <returns>Inne = pozostale serwery odpowiadaja.</returns>
+    public (string Serwer, long Sekundy, bool Inne)? Milczacy(List<StanWezla> stan)
+    {
+        var w = _cfg.Wezly.Where(x => x.Host.Length > 0).Select(x => (Wezel: x, Klucz: Convert.ToBase64String(x.KluczPubliczny))).Select(x => (x.Wezel, x.Klucz, Milczy: _czujnosc.Milczy(x.Klucz))).ToList();
+        if (w.Where(x => x.Milczy != null).OrderByDescending(x => x.Milczy).FirstOrDefault() is not { Milczy: { } sekundy } zly) return null;
+        bool inne = stan.Any(s => s.Uzgodnienie is { } u && DateTime.UtcNow - u < TimeSpan.FromSeconds(180) && _czujnosc.Milczy(s.Klucz) == null);
+        return (zly.Wezel.Host.Contains(':') ? $"[{zly.Wezel.Host}]:{zly.Wezel.Port}" : $"{zly.Wezel.Host}:{zly.Wezel.Port}", sekundy, inne);
     }
 
     /// <summary>

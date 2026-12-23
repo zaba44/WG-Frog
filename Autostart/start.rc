@@ -1,0 +1,28 @@
+#include <winver.h>
+1 ICON "..\\app.ico"
+1 24 "start.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041504B0"
+    BEGIN
+      VALUE "CompanyName", L"Dominik \x017Babi\x0144ski"
+      VALUE "FileDescription", L"Start WG-Frog po zalogowaniu"
+      VALUE "FileVersion", "1.0.0.0"
+      VALUE "InternalName", "WG-Frog-start"
+      VALUE "LegalCopyright", L"\x00A9 2026 Dominik \x017Babi\x0144ski"
+      VALUE "OriginalFilename", "WG-Frog-start.exe"
+      VALUE "ProductName", "WG-Frog"
+      VALUE "ProductVersion", "1.0.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0415, 1200
+  END
+END

@@ -64,7 +64,7 @@ public sealed class SejfTesty : IDisposable
         ZapisPliku.Calosc(plik, [1]);
         using (File.Open(plik, FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.ThrowsAny<Exception>(() => ZapisPliku.Calosc(plik, [2]));
         Assert.Equal([1], File.ReadAllBytes(plik));
-        Assert.False(File.Exists(plik + ".tmp"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(plik)!, "*.tmp"));
     }
 
     [Fact]
@@ -172,7 +172,7 @@ public sealed class SejfTesty : IDisposable
     public void Nieudany_zapis_cofa_zmiane()
     {
         Magazyn m = ZTunelami(3);
-        Directory.CreateDirectory(Magazyn.PlikSejfu + ".tmp");   // zapis pliku sie nie uda
+        Directory.CreateDirectory(Magazyn.PlikSejfu);   // zapis pliku sie nie uda
         Assert.ThrowsAny<Exception>(() => m.Przeszyfruj(Sejf.Nowy(Haslo, new Zasady(), false, Malo)));
         Assert.Null(m.Sejf);
         MaWszystkie(m, 3);

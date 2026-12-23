@@ -136,7 +136,7 @@ public sealed class Magazyn
     /// <summary>Jest dopiero po ustawieniu hasla glownego.</summary>
     [JsonPropertyName("sejf"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Sejf? Sejf { get; set; }
 
-    internal static string Folder = AppContext.BaseDirectory;   // testy podmieniaja
+    internal static string Folder = Dane.Folder;   // testy podmieniaja
     internal static string Nowy => Path.Combine(Folder, "WG-Frog-tunele.json");
 
     /// <summary>
@@ -154,11 +154,11 @@ public sealed class Magazyn
     /// <summary>Uszkodzonego pliku nie nadpisujemy po cichu: zostaje pod inna nazwa, a blad idzie do dziennika.</summary>
     public static Magazyn Wczytaj(Action<string> dziennik)
     {
-        string plik = File.Exists(PlikSejfu) ? PlikSejfu : File.Exists(Nowy) ? Nowy : Stary;
-        if (!File.Exists(plik)) return new Magazyn();
+        string plik = Istnieje(PlikSejfu) ? PlikSejfu : Istnieje(Nowy) ? Nowy : Stary;
+        if (!Istnieje(plik)) return new Magazyn();
         try
         {
-            Magazyn m = JsonSerializer.Deserialize(File.ReadAllText(plik), Json.Default.Magazyn) ?? new Magazyn();
+            Magazyn m = JsonSerializer.Deserialize(Tresc(plik), Json.Default.Magazyn) ?? new Magazyn();
             foreach (Profil p in m.Tunele) p.Sejf = m.Sejf;
             m.Sejf?.OtworzKontem();
             if (plik == Stary) dziennik(T($"Przejęto tunele z programu FrogVXLAN: {m.Tunele.Count}.", $"Tunnels taken over from FrogVXLAN: {m.Tunele.Count}."));
@@ -167,7 +167,7 @@ public sealed class Magazyn
         catch (JsonException e)
         {
             string kopia = $"{plik}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
-            File.Move(plik, kopia);   // gdyby zostal na miejscu, nastepny start znowu wzialby jego zamiast nowo zapisanych tuneli
+            Dane.Jako(() => File.Move(plik, kopia));   // gdyby zostal na miejscu, nastepny start znowu wzialby jego zamiast nowo zapisanych tuneli
             dziennik(T($"BŁĄD: nie udało się odczytać zapisanych tuneli ({e.Message}). Plik zachowany jako {Path.GetFileName(kopia)}.", $"ERROR: could not read the saved tunnels ({e.Message}). The file was kept as {Path.GetFileName(kopia)}."));
             return new Magazyn();
         }
@@ -175,8 +175,14 @@ public sealed class Magazyn
 
     public void Zapisz()
     {
-        ZapisPliku.Calosc(Sejf != null ? PlikSejfu : Nowy, JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.Magazyn));
+        byte[] dane = JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.Magazyn);
+        Dane.Jako(() => ZapisPliku.Calosc(Sejf != null ? PlikSejfu : Nowy, dane));
     }
+
+    // Pliki leza w folderze uzytkownika, patrz Dane.
+    private static bool Istnieje(string plik) => Dane.Jako(() => File.Exists(plik));
+    private static string Tresc(string plik) => Dane.Jako(() => File.ReadAllText(plik));
+    private static void Skasuj(string plik) => Dane.Jako(() => File.Delete(plik));
 
     /// <summary>
     /// Szyfruje wszystkie tunele od nowa: pod nowym sejfem albo (null) pod samym kontem Windows. Albo przechodza wszystkie,
@@ -196,25 +202,25 @@ public sealed class Magazyn
             Sejf = nowy;
             for (int i = 0; i < Tunele.Count; i++) (Tunele[i].Sejf, Tunele[i].Tekst) = (nowy, teksty[i]);
             Zapisz();
-            Magazyn proba = JsonSerializer.Deserialize(File.ReadAllText(nowy != null ? PlikSejfu : Nowy), Json.Default.Magazyn)!;
+            Magazyn proba = JsonSerializer.Deserialize(Tresc(nowy != null ? PlikSejfu : Nowy), Json.Default.Magazyn)!;
             for (int i = 0; i < teksty.Length; i++)
             {
                 proba.Tunele[i].Sejf = nowy;
                 if (proba.Tunele[i].Tekst != teksty[i]) throw new CryptographicException(T("Zapisanych tuneli nie udało się odczytać z powrotem.", "The saved tunnels could not be read back."));
             }
-            if (nowy == null) File.Delete(PlikSejfu);   // dopoki jest, program czyta wlasnie jego
+            if (nowy == null) Skasuj(PlikSejfu);   // dopoki jest, program czyta wlasnie jego
         }
         catch
         {
             Sejf = stary;
             foreach (var (p, dane) in dotad) (p.Sejf, p.Zaszyfrowane) = (stary, dane);
-            if (stary == null && nowy != null) File.Delete(PlikSejfu);   // inaczej nastepny start wzialby niesprawdzony plik
-            else if (nowy == null) File.Delete(Nowy);   // tu klucze chronilo juz tylko konto Windows, a plik sejfu jest nietkniety
+            if (stary == null && nowy != null) Skasuj(PlikSejfu);   // inaczej nastepny start wzialby niesprawdzony plik
+            else if (nowy == null) Skasuj(Nowy);   // tu klucze chronilo juz tylko konto Windows, a plik sejfu jest nietkniety
             else if (stary != null) Zapisz();
             throw;
         }
-        if (stary != null || nowy == null || !File.Exists(Nowy)) return;
-        try { File.Move(Nowy, SprzedHasla, true); }
+        if (stary != null || nowy == null || !Istnieje(Nowy)) return;
+        try { Dane.Jako(() => File.Move(Nowy, SprzedHasla, true)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* zostaje pod stara nazwa, a czytany jest i tak plik sejfu */ }
     }
 }

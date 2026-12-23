@@ -19,7 +19,8 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
     private readonly SemaphoreSlim _kolejka = new(1, 1);
     private Process? _proces;
     private int _cisza, _probyPonowne;
-    private bool _zamierzony;
+    private bool _zamierzony, _milczal, _potwierdzony;
+    private string _bladStanu = "";
     private int _polecenia;
     private long _poPoleceniu;
 
@@ -50,7 +51,7 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
             long teraz = Environment.TickCount64;
             long? Temu(long kiedy) => kiedy == 0 ? null : (teraz - kiedy) / 1000;
             return Ocena.Stan(Faza, _probyPonowne > 0, Profil.MaWireGuard, Stan?.Uzgodnienie, Od is { } o ? (long)(DateTime.Now - o).TotalSeconds : 0,
-                Temu(Pomiar.OstatnieWyslanie), Temu(Pomiar.OstatniOdbior));
+                Temu(Pomiar.OstatnieWyslanie), Stan is { Milczy.Length: > 0 });
         }
     }
 
@@ -136,6 +137,7 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
             Stan = null;
             Blad = "";
             _cisza = 0;
+            _bladStanu = "";
             Od = null;
             Faza = Faza.Laczenie;
             var p = new Process
@@ -175,12 +177,19 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
                 Meldunek? m;
                 try { m = JsonSerializer.Deserialize(linia, Wiadomosci.Default.Meldunek); }
                 catch (JsonException) { continue; }
-                Interlocked.Exchange(ref _cisza, 0);
+                // Dzialajacy tunel potwierdza tylko odczytany stan. Inaczej staly blad odczytu trzymalby na ekranie dawny dobry stan.
+                if (m?.Stan != null || Faza == Faza.Laczenie && m?.BladStanu == null) Interlocked.Exchange(ref _cisza, 0);
+                if (m?.BladStanu is { } n && n != _bladStanu)
+                {
+                    _bladStanu = n;   // raz, a nie co sekunde
+                    dziennik(T("BŁĄD przy sprawdzaniu stanu: ", "ERROR while checking the state: ") + n);
+                }
                 if (m?.Dziennik is { } d) dziennik(d);
                 if (m?.Blad is { } b) { Blad = b; dziennik(T("BŁĄD: ", "ERROR: ") + b); }
                 if (m?.Stan is { } s)
                 {
                     Stan = s;
+                    _bladStanu = "";
                     if (Faza is Faza.Laczenie or Faza.NieOdpowiada) 
                     {
                         Od ??= DateTime.Now;
@@ -227,6 +236,7 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
     public void Tyknij()
     {
         if (Aktywny) Pomiar.Dodaj(Stan, Environment.TickCount64); else Pomiar.Wyczysc();
+        if (Usluga == null) ZapiszZmiane();
         if (Usluga != null || Faza is not (Faza.Laczenie or Faza.Polaczony or Faza.NieOdpowiada)) return;   // w usludze pilnuje tego ona
         bool laczenie = Faza == Faza.Laczenie;   // szukanie adresu serwera moze trwac dlugo i bez meldunkow
         int c = Interlocked.Increment(ref _cisza);
@@ -234,7 +244,27 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
         if (c != (laczenie ? CiszaPrzyLaczeniu : 2 * CiszaPrzedAlarmem) || _proces is not { } p) return;
         dziennik(laczenie ? T("Łączenie utknęło, kończę je siłą i próbuję od nowa.", "Connecting is stuck; killing it and trying again.")
             : T("Tunel nie odpowiada od pół minuty, kończę go siłą i łączę od nowa.", "The tunnel has not responded for half a minute; killing it and connecting again."));
-        Task.Run(() => Ubijanie.Zabij(p.Id, 5000));   // dalej poprowadzi Zakonczony()
+        Task.Run(() =>
+        {
+            if (Volatile.Read(ref _cisza) >= c && ReferenceEquals(p, _proces)) Ubijanie.Zabij(p.Id, 5000);   // mogl sie wlasnie odezwac; dalej poprowadzi Zakonczony()
+        });
+    }
+
+    /// <summary>Do dziennika trafia kazda utrata i powrot odpowiedzi serwera. Zapisuje ten, kto prowadzi tunel: okno albo usluga.</summary>
+    private void ZapiszZmiane()
+    {
+        if (!Aktywny) { _potwierdzony = _milczal = false; return; }
+        Widok w = Widok;
+        if (w == Widok.NieOdpowiada && !_milczal)
+        {
+            _milczal = true;
+            dziennik(T("Serwer nie odpowiada", "The server is not responding") + (Stan is { Milczy.Length: > 0 } s ? $": {s.Milczy}." : "."));
+        }
+        else if (w == Widok.Polaczony && (_milczal || !_potwierdzony))
+        {
+            dziennik(_potwierdzony ? T("Serwer znowu odpowiada.", "The server is responding again.") : T("Serwer odpowiedział, połączenie potwierdzone.", "The server replied, connection confirmed."));
+            (_potwierdzony, _milczal) = (true, false);
+        }
     }
 
     /// <param name="sila">Bez czekania na grzeczne zamkniecie.</param>

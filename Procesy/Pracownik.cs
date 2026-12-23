@@ -25,6 +25,9 @@ public sealed class Meldunek
 {
     public string? Dziennik { get; set; }
     public string? Blad { get; set; }
+
+    /// <summary>Stanu nie dalo sie odczytac. To nie jest znak zycia tunelu.</summary>
+    public string? BladStanu { get; set; }
     public StanTunelu? Stan { get; set; }
 }
 
@@ -38,7 +41,16 @@ public sealed class StanTunelu
     /// <summary>Sekundy od ostatniego uzgodnienia, null = jeszcze nie bylo.</summary>
     public long? Uzgodnienie { get; set; }
 
+    /// <summary>Serwer, ktory nie odpowiada na wysylane dane, i od ilu sekund. Puste = zaden.</summary>
+    public string Milczy { get; set; } = "";
+    public long Cisza { get; set; }
+
+    /// <summary>Pozostale serwery tego tunelu odpowiadaja.</summary>
+    public bool InneOdpowiadaja { get; set; }
+
+
     public string? Vxlan { get; set; }
+    public int VxlanMtu { get; set; }
     public bool VxlanDziala { get; set; }
     public string VxlanAdres { get; set; } = "";
     public string VxlanLiczniki { get; set; } = "";
@@ -124,10 +136,15 @@ internal static class Pracownik
                     s.Wyslane = w.Sum(x => x.Wyslane);
                     s.Odebrane = w.Sum(x => x.Odebrane);
                     if (w.Max(x => x.Uzgodnienie) is { } u) s.Uzgodnienie = Math.Max(0, (long)(DateTime.UtcNow - u).TotalSeconds);
+                    if (wg.Milczacy(w) is { } m) (s.Milczy, s.Cisza, s.InneOdpowiadaja) = m;
                 }
                 if (vxlan != null)
                 {
-                    StanPolaczenia p = vxlan.Sprawdz();
+                    s.VxlanMtu = vxlan.Mtu;
+                    StanPolaczenia p;
+                    // Klopot z sama karta VXLAN nie moze wygladac jak martwy tunel WireGuard, bo okno polaczyloby go od nowa.
+                    try { p = vxlan.Sprawdz(); }
+                    catch (Exception e) when (wg != null && !koniec.IsSet) { p = new(e.Message, false, ""); }
                     Liczniki l = vxlan.Liczniki;
                     s.Vxlan = p.Tekst;
                     s.VxlanDziala = p.Dziala;
@@ -137,7 +154,7 @@ internal static class Pracownik
                 }
                 Wyslij(new Meldunek { Stan = s });
             }
-            catch (Exception e) when (!koniec.IsSet) { Wyslij(new Meldunek { Dziennik = T("BŁĄD przy sprawdzaniu stanu: ", "ERROR while checking the state: ") + e.Message }); }
+            catch (Exception e) when (!koniec.IsSet) { Wyslij(new Meldunek { BladStanu = e.Message }); }
             catch { return; }
         }
         while (!koniec.Wait(1000));

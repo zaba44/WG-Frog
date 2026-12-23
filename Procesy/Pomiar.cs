@@ -73,19 +73,19 @@ public static class Ocena
     /// <param name="ponownie">Proces tunelu padl i jest uruchamiany od nowa.</param>
     /// <param name="uzgodnienie">Sekundy od ostatniego uzgodnienia, null = jeszcze nie bylo.</param>
     /// <param name="odWyslania">Sekundy, odkad ostatnio cos wyslano, null = nic.</param>
-    /// <param name="odOdbioru">To samo dla odbioru.</param>
-    public static Widok Stan(Faza f, bool ponownie, bool maWireGuard, long? uzgodnienie, long sekundyOdStartu, long? odWyslania, long? odOdbioru) => f switch
+    /// <param name="milczy">Ktorys serwer nie odpowiada na to, co wysylamy (Czujnosc).</param>
+    public static Widok Stan(Faza f, bool ponownie, bool maWireGuard, long? uzgodnienie, long sekundyOdStartu, long? odWyslania, bool milczy) => f switch
     {
         Faza.Laczenie => ponownie ? Widok.Zawieszony : Widok.Laczy,
         Faza.NieOdpowiada => Widok.Zawieszony,
         Faza.Rozlaczanie => Widok.Rozlacza,
         Faza.Blad => Widok.Blad,
         Faza.Polaczony when !maWireGuard => Widok.SamVxlan,
+        Faza.Polaczony when milczy => Widok.NieOdpowiada,
         Faza.Polaczony when uzgodnienie < WazneUzgodnienie => Widok.Polaczony,
         Faza.Polaczony when uzgodnienie == null && sekundyOdStartu < CzasNaOdpowiedz => Widok.Laczy,
         Faza.Polaczony when uzgodnienie == null => odWyslania == null ? Widok.Bezczynny : Widok.NieOdpowiada,
-        // Cos niedawno wyszlo, a od tego czasu nic nie wrocilo.
-        Faza.Polaczony => odWyslania < 30 && !(odOdbioru <= odWyslania) ? Widok.NieOdpowiada : Widok.Bezczynny,
+        Faza.Polaczony => Widok.Bezczynny,   // nic nie wysylamy, wiec nie wiadomo, czy serwer odpowiada
         _ => Widok.Rozlaczony,
     };
 }

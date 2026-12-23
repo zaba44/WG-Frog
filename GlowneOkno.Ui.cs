@@ -4,6 +4,7 @@ using FrogVXLAN.Kontrolki;
 using FrogVXLAN.Okna;
 using FrogVXLAN.Procesy;
 using FrogVXLAN.Siec;
+using FrogVXLAN.Usluga;
 using FrogVXLAN.Zabezpieczenia;
 using static FrogVXLAN.Kontrolki.Wyglad;
 
@@ -252,10 +253,8 @@ partial class GlowneOkno : IOkno, StronaUstawien.IUstawienia
 
     async void IOkno.RozwiazKolizje(TunelProces t)
     {
-        // Te same pytanie co przy laczeniu. Rozlaczamy, bo inaczej wlasne trasy tunelu liczylyby sie jako zajete.
         if (!Wolno(TrzebaPytac(Czynnosc.Rozlaczanie, t) || TrzebaPytac(Czynnosc.Laczenie, t), T("Ponowne połączenie tunelu", "Reconnecting the tunnel"))) return;
-        await Rozlacz(t, false);
-        await Polacz(t, zapytaj: true);
+        await Rozwiaz(t);
     }
 
     void IOkno.ZmienStart(TunelProces t, bool lacz)
@@ -306,7 +305,7 @@ partial class GlowneOkno : IOkno, StronaUstawien.IUstawienia
 
     async void StronaUstawien.IUstawienia.UstawStartZWindows(bool wlacz)
     {
-        if (await Wykonaj(() => StartZWindows.Ustaw(wlacz))) _startZWindows = wlacz;
+        if (await Wykonaj(() => StartZWindows.Ustaw(wlacz, Dziennik))) _startZWindows = wlacz;
         else Pytanie.Ostrzez(this, T("Nie udało się zmienić startu z Windows. Szczegóły są w dzienniku.", "Could not change starting with Windows. See the log for details."));
         (_strona as StronaUstawien)?.OdswiezTeraz();
     }

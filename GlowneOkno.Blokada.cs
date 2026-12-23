@@ -237,10 +237,10 @@ partial class GlowneOkno : IMessageFilter, StronaZabezpieczen.IZabezpieczenia
         try { Sejf!.UstawHasloPoStarcie(tak); }
         catch (CryptographicException e) { Pytanie.Ostrzez(this, T("Windows nie zaszyfrował klucza: ", "Windows could not encrypt the key: ") + e.Message); return; }
         if (!Zapisz() || !tak || _koniec) return;
-        string[] stare = [.. new[] { Magazyn.SprzedHasla, Magazyn.Nowy, Magazyn.Stary }.Where(File.Exists)];
+        string[] stare = [.. new[] { Magazyn.SprzedHasla, Magazyn.Nowy, Magazyn.Stary }.Where(p => Dane.Jako(() => File.Exists(p)))];
         if (stare.Length == 0 || !Pytanie.Potwierdz(this, T($"Obok programu są starsze kopie tuneli, które nadal otworzy samo konto Windows: {string.Join(", ", stare.Select(Path.GetFileName))}. Usunąć je na stałe? ", $"Older copies of your tunnels, which your Windows account alone can still open, are stored next to the program: {string.Join(", ", stare.Select(Path.GetFileName))}. Delete them permanently? ") +
             T("Bez nich nie wrócisz do wersji programu starszej niż 0.5.", "Without them you cannot go back to a version older than 0.5."), T("Usuń kopie", "Delete copies"), true)) return;
-        try { foreach (string p in stare) File.Delete(p); }
+        try { foreach (string p in stare) Dane.Jako(() => File.Delete(p)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Pytanie.Ostrzez(this, T("Nie udało się usunąć kopii: ", "Could not delete the copies: ") + e.Message); }
     }
 
@@ -281,7 +281,7 @@ partial class GlowneOkno : IMessageFilter, StronaZabezpieczen.IZabezpieczenia
     public void ZapiszConf(TunelProces t)
     {
         if (!Wolno(Czynnosc.Klucze, T("Eksport kluczy", "Exporting keys"))) return;
-        if (GdzieZapisac(Kopia.NazwaPliku(t.Profil.Nazwa) + ".conf", T("Konfiguracja WireGuard|*.conf", "WireGuard configuration|*.conf")) is not { } plik || !Wolno(Czynnosc.Klucze, T("Eksport kluczy", "Export keys")) || !ZapiszPlik(() => ZapisPliku.Calosc(plik, Kopia.Conf(t.Profil)))) return;
+        if (GdzieZapisac(Kopia.NazwaPliku(t.Profil.Nazwa) + ".conf", T("Konfiguracja WireGuard|*.conf", "WireGuard configuration|*.conf")) is not { } plik || !Wolno(Czynnosc.Klucze, T("Eksport kluczy", "Export keys")) || !ZapiszPlik(() => { byte[] dane = Kopia.Conf(t.Profil); Dane.Jako(() => ZapisPliku.Calosc(plik, dane)); })) return;
         Dziennik(T($"[{t.Profil.Nazwa}] Wyeksportowano konfigurację.", $"[{t.Profil.Nazwa}] Configuration exported."));
         Pytanie.Zadaj(this, T($"Zapisano {Path.GetFileName(plik)}.\n\nKlucz prywatny jest w tym pliku otwartym tekstem. Ten sam tunel włączaj tylko w jednym programie naraz.", $"Saved {Path.GetFileName(plik)}.\n\nThe private key in this file is plain text. Use the same tunnel in only one program at a time."), false, "OK");
     }

@@ -19,14 +19,14 @@ Ten sam tunel włączaj tylko w jednym programie i na jednym komputerze naraz. D
 
 ### Nowa wersja programu
 
-Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają. Folder `sterownik` musi leżeć obok programu.
+Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają, a kopia uruchamiana po zalogowaniu odświeża się sama. Folder `sterownik` musi leżeć obok programu.
 
 ## Lista i stany
 
 - **Połączony**: serwer odpowiedział w ciągu ostatnich 3 minut.
 - **Łączę…**: karta jest gotowa, program czeka na pierwszą odpowiedź.
-- **Bezczynny**: nic nie płynie. To normalne, tunel ożyje przy pierwszym ruchu.
-- **Serwer nie odpowiada**: dane wychodzą, nic nie wraca. Sprawdź internet, adres serwera i klucze.
+- **Bezczynny**: nic nie płynie, więc nie wiadomo, czy serwer odpowiada. Okaże się to przy pierwszym ruchu.
+- **Serwer nie odpowiada**: dane wychodzą, a od ponad 20 sekund nic nie wraca. Sprawdź internet, adres serwera i klucze. Program co chwilę próbuje obudzić serwer i sam zauważy jego powrót. Gdy tunel ma kilka serwerów, zobaczysz, który milczy.
 - **Sieci się pokrywają**: tunel działa, ale te same adresy ma też inne połączenie. Pomoże przycisk **Rozwiąż**.
 - **Zawiesił się, łączę ponownie**: program sam kończy ten tunel i łączy go od nowa.
 
@@ -42,7 +42,9 @@ Kolorowa ikona znaczy, że jakiś tunel pracuje, szara, że żaden, a wykrzyknik
 
 ### Łączenie po zalogowaniu
 
-W **Ustawieniach** włącz **Uruchamiaj po zalogowaniu do Windows**, a przy tunelu zaznacz **Łącz przy starcie**. Jeśli przenosisz folder programu, wyłącz i włącz tę opcję jeszcze raz.
+W **Ustawieniach** włącz **Uruchamiaj po zalogowaniu do Windows**, a przy tunelu zaznacz **Łącz przy starcie**. Jeśli przeniesiesz folder programu, uruchom go raz z nowego miejsca.
+
+Windows uruchamia wtedy program bez pytania o zgodę, dlatego startuje chroniona kopia z `C:\Program Files\WG-Frog-okno`, której inne programy nie mogą podmienić. Tunele, ustawienia i dziennik zostają w folderze programu. Po wyłączeniu tej opcji kopia znika, najpóźniej gdy następnym razem sam uruchomisz program z jego folderu. Zrób to, zanim go skasujesz.
 
 ## Przed zalogowaniem
 
@@ -77,6 +79,8 @@ Przed połączeniem program porównuje sieci tunelu z siecią lokalną i innymi 
 - rozłączyć drugi tunel,
 - połączyć mimo to albo skierować w tunel całą sieć.
 
+Przycisk **Rozwiąż** przy działającym tunelu najpierw pyta, a rozłącza go na chwilę dopiero po Twoim wyborze.
+
 Gdy tunel łączy się sam, program używa poprzedniego wyboru. Bez niego nie łączy i pokazuje powiadomienie.
 
 ### Tunel się zawiesił
@@ -85,7 +89,7 @@ Każdy tunel to osobny proces. Gdy przestanie odpowiadać, program po pół minu
 
 ### Dziennik
 
-Szczegóły i dziennik otworzysz pod opisem tunelu. Jest też w pliku WG-Frog.log obok programu, a dziennik usługi w `C:\Program Files\WG-Frog\dane`. Nie ma w nich kluczy, ale są nazwy tuneli i adresy.
+Szczegóły i dziennik otworzysz pod opisem tunelu. Jest też w pliku WG-Frog.log obok programu, a dziennik usługi w `C:\Program Files\WG-Frog\dane`. Zapisuje też utratę i powrót odpowiedzi serwera. Zostają trzy starsze pliki, na przykład WG-Frog.1.log. Nie ma w nich kluczy, ale są nazwy tuneli i adresy.
 
 ## VXLAN i MikroTik
 
@@ -120,7 +124,7 @@ Po ustawieniu hasła możesz dodać PIN i wybrać, kiedy program ma o niego pyta
 - Karta FrogVXLAN, jeśli używasz VXLAN-u. Usuwa ją przycisk w **Ustawieniach**.
 - Sterowniki WireGuard i TAP-Windows6.
 - Reguły zapory „FrogVXLAN (…)”, tylko dla tego programu, na czas działania okna albo usługi.
-- Zadanie „WG-Frog - start z Windows” w Harmonogramie, jeśli włączysz start po zalogowaniu.
+- Zadanie „WG-Frog - start z Windows” w Harmonogramie i folder `C:\Program Files\WG-Frog-okno`, jeśli włączysz start po zalogowaniu.
 - Usługa WG-Frog i folder w Program Files, jeśli jakiś tunel łączy się przed zalogowaniem.
 
 Obok programu powstają pliki WG-Frog-tunele.json albo WG-Frog-sejf.json oraz WG-Frog.log.
