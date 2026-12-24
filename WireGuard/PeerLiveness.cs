@@ -2,8 +2,8 @@
 namespace FrogVXLAN.WireGuard;
 
 /// <summary>
-/// Detects a server that stopped responding, separately for each peer. The other side confirms any data within 10 s at the latest with an empty
-/// packet, and after 15 s without one WireGuard starts a new handshake by itself. A longer silence means that nobody replies.
+/// Detects a server that stopped responding, separately for each peer. A peer that receives data and has nothing to send back
+/// normally answers with an empty packet after 10 s, and without any packet WireGuard starts a new handshake after 15 s. A longer silence means that nobody replies.
 /// Empty packets (keepalive) alone need no reply, so without traffic nothing is known and nothing is reported.
 /// </summary>
 public sealed class PeerLiveness
@@ -16,7 +16,7 @@ public sealed class PeerLiveness
     private const long MaxTickGap = 5_000;
 
     /// <summary>The counter gives bytes only. An empty packet has 32, and one reading may contain two. Real data without a reply leads to a handshake of 148 after 15 s anyway.</summary>
-    private const long EmptyPackets = 64;
+    private const long MaxEmptyPacketBytes = 64;
 
     private sealed class PeerTrace
     {
@@ -44,7 +44,7 @@ public sealed class PeerLiveness
             else if (!s.IsSilent && now < _graceUntil) s.WaitingSince = s.NoRouteSince = null;
             else if (!s.IsSilent)
             {
-                if (sentNow > EmptyPackets) s.WaitingSince ??= now;
+                if (sentNow > MaxEmptyPacketBytes) s.WaitingSince ??= now;
                 s.NoRouteSince = noRoute?.Invoke(w) == true ? s.NoRouteSince ?? now : null;   // a short break without traffic means nothing
                 if (s.WaitingSince is { } c && now - c >= SilenceLimit || s.NoRouteSince is { } b && now - b >= SilenceLimit) (s.IsSilent, s.WaitingSince) = (true, Math.Min(s.WaitingSince ?? long.MaxValue, s.NoRouteSince ?? long.MaxValue));
             }
@@ -52,5 +52,5 @@ public sealed class PeerLiveness
     }
 
     /// <summary>For how many seconds the peer has been silent. Null = it replies, or we send nothing to it.</summary>
-    public long? SilentFor(string key) => _traces.TryGetValue(key, out PeerTrace? s) && s is { IsSilent: true, WaitingSince: { } c } ? (_lastTick - c) / 1000 : null;
+    public long? SilentSeconds(string key) => _traces.TryGetValue(key, out PeerTrace? s) && s is { IsSilent: true, WaitingSince: { } c } ? (_lastTick - c) / 1000 : null;
 }

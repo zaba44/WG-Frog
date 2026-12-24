@@ -27,7 +27,7 @@ public static class ServiceInstaller
     public static string DataFolder => Path.Combine(Folder, "dane");
 
     /// <summary>Whether this process is the service or one of its tunnels.</summary>
-    public static bool IsThisProcess => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsRunningFromServiceCopy => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
 
     public static bool IsInstalled
     {
@@ -56,7 +56,7 @@ public static class ServiceInstaller
 
     public static void Install(Action<string> log)
     {
-        if (IsThisProcess) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
+        if (IsRunningFromServiceCopy) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
         if (IsLite) throw new InvalidOperationException(T("Usługa działa tylko w wersji samodzielnej, tej do pobrania.", "The service works only in the standalone version, the one available for download."));
         bool existed = IsInstalled;
         string newFolder = Path.Combine(Folder, "nowe"), oldFolder = OldFolder;
@@ -90,6 +90,7 @@ public static class ServiceInstaller
             catch (Exception e) { log(T("UWAGA: po nieudanej zmianie usługa nie działa: ", "WARNING: after a failed change the service is not running: ") + e.Message); }
             throw;
         }
+        DriverFiles.RemoveOldFolder(Folder);
         try { if (Directory.Exists(oldFolder)) Directory.Delete(oldFolder, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log(e.Message); }
         log(T($"Usługa WG-Frog {FileVersion(FilePath)} działa.", $"WG-Frog service {FileVersion(FilePath)} is running."));
@@ -222,7 +223,7 @@ public static class ServiceInstaller
         if (Directory.Exists(destination)) Directory.Delete(destination, true);
         CopyProgram(destination);
         var data = new DirectoryInfo(DataFolder);
-        if (data.Exists) data.SetAccessControl(SystemOnlyAccess()); else data.Create(SystemOnlyAccess());
+        if (data.Exists) data.SetAccessControl(CreateSystemAndAdministratorsAccess()); else data.Create(CreateSystemAndAdministratorsAccess());
     }
 
     /// <summary>
@@ -244,7 +245,7 @@ public static class ServiceInstaller
         foreach (string file in Directory.GetFiles(driver, "*.txt")) File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);   // license
     }
 
-    internal static DirectorySecurity SystemOnlyAccess()
+    internal static DirectorySecurity CreateSystemAndAdministratorsAccess()
     {
         var u = new DirectorySecurity();
         u.SetAccessRuleProtection(true, false);

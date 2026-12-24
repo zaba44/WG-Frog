@@ -56,10 +56,10 @@ internal sealed class ConnectionCard : Card
     {
         bool other = _t != t, hadVxlan = HasVxlan;
         _t = t;
-        long? u = t.View == TunnelView.Connected ? t.State?.Handshake : null;
+        long? u = t.View == TunnelView.Connected ? t.State?.SecondsSinceHandshake : null;
         if (!other && u < _handshake && _animations) _pulse = Environment.TickCount64;
         _handshake = u;
-        string key = string.Join('|', t.Profile.Id, t.View, t.Phase, t.State?.Handshake, t.VxlanWorks, t.State?.VxlanAddress, t.State?.Mtu, t.State?.VxlanMtu, t.State?.SilentServer, t.State?.SilentSeconds, t.Error, t.Profile.Vxlan?.Vni, t.Profile.Bridge, t.Endpoints, t.TrustedNow);
+        string key = string.Join('|', t.Profile.Id, t.View, t.Phase, t.State?.SecondsSinceHandshake, t.VxlanWorks, t.State?.VxlanAddress, t.State?.Mtu, t.State?.VxlanMtu, t.State?.SilentServer, t.State?.SilentSeconds, t.Error, t.Profile.Vxlan?.Vni, t.Profile.Bridge, t.Endpoints, t.TrustedNow);
         if (key != _drawnKey)
         {
             _drawnKey = key;
@@ -78,13 +78,13 @@ internal sealed class ConnectionCard : Card
 
     private (string Title, string Description) Wording(TunnelProcess t)
     {
-        long? u = t.State?.Handshake;
+        long? u = t.State?.SecondsSinceHandshake;
         return t.View switch
         {
             TunnelView.Connected => (T("Połączenie potwierdzone", "Connection confirmed"), T($"Serwer odpowiedział {StateTexts.Duration(u ?? 0)} temu.", $"The server replied {StateTexts.Duration(u ?? 0)} ago.")),
             TunnelView.Idle => (T("Bezczynny", "Idle"), u is { } s ? T($"Bez ruchu nie wiadomo, czy serwer odpowiada. Ostatnia odpowiedź {StateTexts.Duration(s)} temu.", $"Without traffic it is unknown whether the server responds. Last reply {StateTexts.Duration(s)} ago.") : T("Tunel jest włączony, ale jeszcze nic przez niego nie szło.", "The tunnel is on, but nothing has gone through it yet.")),
-            TunnelView.Connecting => (T("Łączę…", "Connecting…"), t.Phase == TunnelPhase.Connected ? T("Karta gotowa. Czekam na odpowiedź serwera.", "The adapter is ready. Waiting for the server to reply.") : T("Zakładam kartę tunelu.", "Creating the tunnel adapter.")),
-            TunnelView.NotResponding when t.State is { SilentServer.Length: > 0, OthersReply: true } m => (T("Jeden z serwerów nie odpowiada", "One of the servers is not responding"), T($"{m.SilentServer} milczy od {StateTexts.Duration(m.SilentSeconds)}. Pozostałe odpowiadają.", $"{m.SilentServer} has been silent for {StateTexts.Duration(m.SilentSeconds)}. The others respond.")),
+            TunnelView.Connecting => (T("Łączę…", "Connecting…"), t.Phase == TunnelPhase.Running ? T("Karta gotowa. Czekam na odpowiedź serwera.", "The adapter is ready. Waiting for the server to reply.") : T("Zakładam kartę tunelu.", "Creating the tunnel adapter.")),
+            TunnelView.NotResponding when t.State is { SilentServer.Length: > 0, AnotherPeerReplies: true } m => (T("Jeden z serwerów nie odpowiada", "One of the servers is not responding"), T($"{m.SilentServer} milczy od {StateTexts.Duration(m.SilentSeconds)}. Pozostałe odpowiadają.", $"{m.SilentServer} has been silent for {StateTexts.Duration(m.SilentSeconds)}. The others respond.")),
             TunnelView.NotResponding => (T("Serwer nie odpowiada", "Server not responding"), (u is { } s2 ? T($"Ostatnia odpowiedź {StateTexts.Duration(s2)} temu. ", $"Last reply {StateTexts.Duration(s2)} ago. ") : "") + T("Sprawdź internet, adres serwera i klucze.", "Check the internet connection, server address and keys.")),
             TunnelView.Hung => (T("Zawiesił się, łączę ponownie", "Hung, reconnecting"), T("Proces tunelu przestał działać. Uruchamiam go od nowa.", "The tunnel process stopped working. Starting it again.")),
             TunnelView.Disconnecting => (T("Rozłączam…", "Disconnecting…"), T("Zamykam kartę tunelu.", "Closing the tunnel adapter.")),
@@ -137,8 +137,8 @@ internal sealed class ConnectionCard : Card
         RectangleF circle = RectangleF.Inflate(r, -lineWidth / 2, -lineWidth / 2);
         using (var track = new Pen(Outline, lineWidth)) g.DrawEllipse(track, circle);
         using var pen = new Pen(s.Color, lineWidth) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        if (t.View == TunnelView.Connected && t.State?.Handshake is { } u)
-            g.DrawArc(pen, circle, -90, Math.Max(1, 360f * (1 - (float)u / TunnelAssessment.HandshakeValidSeconds)));
+        if (t.View == TunnelView.Connected && t.State?.SecondsSinceHandshake is { } u)
+            g.DrawArc(pen, circle, -90, Math.Max(1, 360f * (1 - (float)u / TunnelAssessment.RecentHandshakeSeconds)));
         else if (t.View is TunnelView.Connecting or TunnelView.Hung)
             g.DrawArc(pen, circle, _animations ? now % 1600 / 1600f * 360 : -90, 90);
         float i = S(35) * pulse;

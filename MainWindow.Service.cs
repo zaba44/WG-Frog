@@ -176,7 +176,7 @@ partial class MainWindow
             }
         }
         (t.Service, p.BeforeSignIn) = (_service, true);
-        _retried.Remove(t);
+        _pendingRetries.Remove(t);
         if (!Save())
         {
             ReturnedFromService(t);

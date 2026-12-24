@@ -13,10 +13,10 @@ public sealed class WorkerRequest
 {
     [JsonPropertyName("Nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("Id")] public Guid Id { get; set; }
-    [JsonPropertyName("WireGuard")] public string WireGuard { get; set; } = "";
+    [JsonPropertyName("WireGuard")] public string WireGuardConfigText { get; set; } = "";
     [JsonPropertyName("Trasy")] public List<string> Routes { get; set; } = [];
-    [JsonPropertyName("AdresyJakoHost")] public bool AddressesAsHosts { get; set; }
-    [JsonPropertyName("Dns")] public bool Dns { get; set; }
+    [JsonPropertyName("AdresyJakoHost")] public bool UseHostPrefixes { get; set; }
+    [JsonPropertyName("Dns")] public bool ApplyDns { get; set; }
     [JsonPropertyName("Angielski")] public bool IsEnglish { get; set; }
     [JsonPropertyName("Vxlan")] public VxlanSettings? Vxlan { get; set; }
 }
@@ -39,17 +39,17 @@ public sealed class TunnelStatus
     [JsonPropertyName("Odebrane")] public long Received { get; set; }
 
     /// <summary>Seconds since the last handshake, null = none yet.</summary>
-    [JsonPropertyName("Uzgodnienie")] public long? Handshake { get; set; }
+    [JsonPropertyName("Uzgodnienie")] public long? SecondsSinceHandshake { get; set; }
 
     /// <summary>The server that does not reply to the data being sent, and for how many seconds. Empty = none.</summary>
     [JsonPropertyName("Milczy")] public string SilentServer { get; set; } = "";
     [JsonPropertyName("Cisza")] public long SilentSeconds { get; set; }
 
-    /// <summary>The other servers of this tunnel do reply.</summary>
-    [JsonPropertyName("InneOdpowiadaja")] public bool OthersReply { get; set; }
+    /// <summary>At least one other server of this tunnel replies.</summary>
+    [JsonPropertyName("InneOdpowiadaja")] public bool AnotherPeerReplies { get; set; }
 
 
-    [JsonPropertyName("Vxlan")] public string? Vxlan { get; set; }
+    [JsonPropertyName("Vxlan")] public string? VxlanText { get; set; }
     [JsonPropertyName("VxlanMtu")] public int VxlanMtu { get; set; }
     [JsonPropertyName("VxlanDziala")] public bool VxlanWorks { get; set; }
     [JsonPropertyName("VxlanAdres")] public string VxlanAddress { get; set; } = "";
@@ -96,8 +96,8 @@ internal static class TunnelWorker
             IsEnglish = z.IsEnglish;
             void Log(string t) => Send(new WorkerReport { Log = t });
 
-            if (z.WireGuard.Length > 0)
-                wg = new WireGuardTunnel(z.Name, z.Id, WireGuardConfig.Parse(z.WireGuard), [.. z.Routes.Select(IPNetwork.Parse)], z.AddressesAsHosts, z.Dns, Log);
+            if (z.WireGuardConfigText.Length > 0)
+                wg = new WireGuardTunnel(z.Name, z.Id, WireGuardConfig.Parse(z.WireGuardConfigText), [.. z.Routes.Select(IPNetwork.Parse)], z.UseHostPrefixes, z.ApplyDns, Log);
             if (z.Vxlan != null) vxlan = new VxlanConnection(z.Vxlan, Log, wg?.Index);
 
             var reporter = new Thread(() => SendReport(wg, vxlan, stop)) { IsBackground = true, Name = "Status" };
@@ -135,8 +135,8 @@ internal static class TunnelWorker
                     s.Mtu = wg.Mtu;
                     s.Sent = w.Sum(x => x.Sent);
                     s.Received = w.Sum(x => x.Received);
-                    if (w.Max(x => x.Handshake) is { } u) s.Handshake = Math.Max(0, (long)(DateTime.UtcNow - u).TotalSeconds);
-                    if (wg.FindSilentPeer(w) is { } m) (s.SilentServer, s.SilentSeconds, s.OthersReply) = m;
+                    if (w.Max(x => x.LastHandshakeUtc) is { } u) s.SecondsSinceHandshake = Math.Max(0, (long)(DateTime.UtcNow - u).TotalSeconds);
+                    if (wg.FindSilentPeer(w) is { } m) (s.SilentServer, s.SilentSeconds, s.AnotherPeerReplies) = m;
                 }
                 if (vxlan != null)
                 {
@@ -146,7 +146,7 @@ internal static class TunnelWorker
                     try { p = vxlan.Check(); }
                     catch (Exception e) when (wg != null && !stop.IsSet) { p = new(e.Message, false, ""); }
                     TunnelCounters l = vxlan.Counters;
-                    s.Vxlan = p.Text;
+                    s.VxlanText = p.Text;
                     s.VxlanWorks = p.Works;
                     s.VxlanAddress = p.AdapterAddress;
                     s.VxlanCounters = T($"wysłane {l.FramesSent:N0}, odebrane {l.FramesReceived:N0}, odrzucone {l.RejectedForeignAddress + l.RejectedForeignVni + l.RejectedDamaged:N0}, błędy {l.SendErrors + l.AdapterErrors:N0}", $"sent {l.FramesSent:N0}, received {l.FramesReceived:N0}, rejected {l.RejectedForeignAddress + l.RejectedForeignVni + l.RejectedDamaged:N0}, errors {l.SendErrors + l.AdapterErrors:N0}");

@@ -22,8 +22,8 @@ internal static unsafe partial class UserData
 
     public static void SetFolder(string folder) => (Folder, IsSeparate) = (folder, true);
 
-    public static T AsUser<T>(Func<T> work) => IsSeparate ? Unprivileged(work) : work();
-    public static void AsUser(Action work) => AsUser(() => { work(); return 0; });
+    public static T RunWithDataAccess<T>(Func<T> work) => IsSeparate ? Unprivileged(work) : work();
+    public static void RunWithDataAccess(Action work) => RunWithDataAccess(() => { work(); return 0; });
 
     /// <summary>With the rights the program would have if started without administrator consent. The work must be short and stay on the same thread.</summary>
     public static T Unprivileged<T>(Func<T> work) => WindowsIdentity.RunImpersonated(Token.Value, work);
@@ -49,12 +49,12 @@ internal static unsafe partial class UserData
     /// </summary>
     private static SafeAccessTokenHandle RestrictToken()
     {
-        const uint copy = 2, read = 8, adjustDefault = 0x80, disableMaxPrivilege = 4;
+        const uint copy = 2, read = 8, adjustDefault = 0x80, luaToken = 4;
         const int owner = 4, level = 25;
         if (OpenProcessToken(-1, copy | read | adjustDefault, out SafeAccessTokenHandle mine) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         using (mine)
         {
-            if (CreateRestrictedToken(mine, disableMaxPrivilege, 0, 0, 0, 0, 0, 0, out SafeAccessTokenHandle t) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            if (CreateRestrictedToken(mine, luaToken, 0, 0, 0, 0, 0, 0, out SafeAccessTokenHandle t) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
             try
             {
                 // The administrators group would own new files, and this token no longer has it.
@@ -85,5 +85,5 @@ internal static unsafe partial class UserData
     [LibraryImport("advapi32.dll", SetLastError = true)]
     private static partial int CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint n1, nint turnOff, uint n2, nint remove, uint n3, nint restrict, out SafeAccessTokenHandle fresh);
     [LibraryImport("advapi32.dll", SetLastError = true)]
-    private static partial int SetTokenInformation(SafeAccessTokenHandle token, int classGuid, void* data, int size);
+    private static partial int SetTokenInformation(SafeAccessTokenHandle token, int infoClass, void* data, int size);
 }

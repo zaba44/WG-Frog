@@ -211,7 +211,7 @@ internal sealed partial class TrayIcon : IDisposable
         foreach (Icon? i in _images) i?.Dispose();
     }
 
-    [LibraryImport("user32.dll", EntryPoint = "FindWindowW", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindow(string classGuid, string? title);
+    [LibraryImport("user32.dll", EntryPoint = "FindWindowW", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindow(string className, string? title);
     [LibraryImport("user32.dll")] private static partial int DestroyIcon(nint icon);
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)] private static partial uint RegisterWindowMessage(string name);
     [LibraryImport("user32.dll")] private static partial int ChangeWindowMessageFilter(uint message, uint flag);

@@ -9,7 +9,7 @@ using FrogVXLAN.WireGuard;
 
 namespace FrogVXLAN.Processes;
 
-public enum TunnelPhase { Disconnected, Connecting, Connected, NotResponding, Disconnecting, Error }
+public enum TunnelPhase { Disconnected, Connecting, Running, WorkerUnresponsive, Disconnecting, Error }
 
 /// <summary>The window side: starts the tunnel process, collects its reports and kills it when needed.</summary>
 public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
@@ -36,7 +36,7 @@ public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
     public volatile string Error = "";
     public volatile WorkerRequest? LastRequest;
     public bool IsActive => Phase is not (TunnelPhase.Disconnected or TunnelPhase.Error);
-    public bool VxlanWorks => Phase == TunnelPhase.Connected && State is { VxlanWorks: true };
+    public bool VxlanWorks => Phase == TunnelPhase.Running && State is { VxlanWorks: true };
     public string Adapter => WireGuardTunnel.AdapterName(Profile.Name);
 
     /// <summary>Since when the tunnel has been running without a break, null = it is not running.</summary>
@@ -50,7 +50,7 @@ public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
         {
             long now = Environment.TickCount64;
             long? SecondsAgo(long when) => when == 0 ? null : (now - when) / 1000;
-            return TunnelAssessment.Assess(Phase, _restarts > 0, Profile.HasWireGuard, State?.Handshake, Since is { } o ? (long)(DateTime.Now - o).TotalSeconds : 0,
+            return TunnelAssessment.Assess(Phase, _restarts > 0, Profile.HasWireGuard, State?.SecondsSinceHandshake, Since is { } o ? (long)(DateTime.Now - o).TotalSeconds : 0,
                 SecondsAgo(Meter.LastSent), State is { SilentServer.Length: > 0 });
         }
     }
@@ -190,10 +190,10 @@ public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
                 {
                     State = s;
                     _statusError = "";
-                    if (Phase is TunnelPhase.Connecting or TunnelPhase.NotResponding) 
+                    if (Phase is TunnelPhase.Connecting or TunnelPhase.WorkerUnresponsive) 
                     {
                         Since ??= DateTime.Now;
-                        Phase = TunnelPhase.Connected;
+                        Phase = TunnelPhase.Running;
                         _restarts = 0;
                     }
                 }
@@ -237,10 +237,10 @@ public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
     {
         if (IsActive) Meter.Add(State, Environment.TickCount64); else Meter.Clear();
         if (Service == null) LogChange();
-        if (Service != null || Phase is not (TunnelPhase.Connecting or TunnelPhase.Connected or TunnelPhase.NotResponding)) return;   // in the service, the service watches this
+        if (Service != null || Phase is not (TunnelPhase.Connecting or TunnelPhase.Running or TunnelPhase.WorkerUnresponsive)) return;   // in the service, the service watches this
         bool connecting = Phase == TunnelPhase.Connecting;   // resolving the server address may take long and sends no reports
         int c = Interlocked.Increment(ref _silence);
-        if (!connecting && c == SilenceBeforeAlarm) Phase = TunnelPhase.NotResponding;
+        if (!connecting && c == SilenceBeforeAlarm) Phase = TunnelPhase.WorkerUnresponsive;
         if (c != (connecting ? SilenceWhileConnecting : 2 * SilenceBeforeAlarm) || _process is not { } p) return;
         log(connecting ? T("Łączenie utknęło, kończę je siłą i próbuję od nowa.", "Connecting is stuck; killing it and trying again.")
             : T("Tunel nie odpowiada od pół minuty, kończę go siłą i łączę od nowa.", "The tunnel has not responded for half a minute; killing it and connecting again."));
@@ -291,7 +291,7 @@ public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
             {
                 if (!force)
                 {
-                    // Interrupting Windows halfway through creating an adapter leaves remains behind, so wait longer in that case.
+                    // Interrupting the creation of an adapter can leave a stale entry, so wait longer in that case.
                     try { p.StandardInput.WriteLine("stop"); p.StandardInput.Flush(); } catch (IOException) { }
                     if (p.WaitForExit(connecting ? 15_000 : 10_000)) force = false;
                     else

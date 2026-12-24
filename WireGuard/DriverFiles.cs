@@ -1,4 +1,6 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
+using FrogVXLAN.Service;
+
 namespace FrogVXLAN.WireGuard;
 
 /// <summary>
@@ -9,6 +11,9 @@ internal static class DriverFiles
 {
     public const string FolderName = "driver";
     private const string OldFolderName = "sterownik";
+
+    /// <summary>The copies in Program Files always get the whole new folder, so the old one is no longer needed there.</summary>
+    public static void RemoveOldFolder(string copyFolder) => ServiceInstaller.DeleteFolder(Path.Combine(copyFolder, OldFolderName));
 
     /// <summary>The path in the new folder, or in the old one when only that one has it.</summary>
     public static string Locate(string programFolder, params string[] path)

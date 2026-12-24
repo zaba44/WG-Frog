@@ -61,7 +61,7 @@ public sealed class ImportTests : IDisposable
     public void Long_taken_name_fits_in_32_characters()
     {
         string n = new('x', 32);
-        string w = TunnelImport.FreeName(n, new HashSet<string> { n });
+        string w = TunnelImport.GetUniqueName(n, new HashSet<string> { n });
         Assert.Equal(new string('x', 30) + "-2", w);
     }
 }

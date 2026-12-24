@@ -8,9 +8,9 @@ namespace FrogVXLAN;
 /// <summary>IP network arithmetic shared by IPv4 and IPv6.</summary>
 public static class IpNetworks
 {
-    public static int PrefixLength(IPAddress a) => a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+    public static int HostPrefixLength(IPAddress a) => a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
 
-    public static IPNetwork Host(IPAddress a) => new(a, PrefixLength(a));
+    public static IPNetwork Host(IPAddress a) => new(a, HostPrefixLength(a));
 
     /// <summary>A network from any address: the host bits are cleared.</summary>
     public static IPNetwork Create(IPAddress a, int prefix)
@@ -30,9 +30,9 @@ public static class IpNetworks
     public static bool Overlap(IPNetwork a, IPNetwork b) => a.ContainsNetwork(b) || b.ContainsNetwork(a);
 
     /// <summary>0.0.0.0/0 or its halves, which are often used in place of the default route.</summary>
-    public static bool IsDefault(IPNetwork s) => s.PrefixLength <= 1;
+    public static bool IsDefaultRoute(IPNetwork s) => s.PrefixLength <= 1;
 
-    public static bool IsSingleHost(IPNetwork s) => s.PrefixLength == PrefixLength(s.BaseAddress);
+    public static bool IsSingleHost(IPNetwork s) => s.PrefixLength == HostPrefixLength(s.BaseAddress);
 
     /// <summary>The first host address, usually the router.</summary>
     public static IPAddress FirstHost(IPNetwork s)

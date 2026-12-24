@@ -23,7 +23,7 @@ internal sealed class TunnelEditPage : Page
     private List<string> _keys = [];
     private bool _keysShown;
     private readonly TextField _name, _text, _vtep, _vni, _port, _mtu, _bridge, _interface;
-    private readonly CheckOption _atStart, _useVxlan, _onlyVxlan;
+    private readonly CheckOption _atStart, _useVxlan, _routeOnlyVtep;
     private string _initial;
 
     /// <param name="isTaken">Whether another tunnel already has this name.</param>
@@ -45,10 +45,10 @@ internal sealed class TunnelEditPage : Page
         _mtu = new TextField(v.Mtu.ToString());
         _bridge = new TextField(_profile.Bridge);
         _interface = new TextField(_profile.WireGuardInterface);
-        _onlyVxlan = new CheckOption(T("Przez WireGuard przesyłaj tylko VXLAN, pomiń pozostałe AllowedIPs", "Send only VXLAN through WireGuard, skip other AllowedIPs"), _profile.OnlyVxlan);
+        _routeOnlyVtep = new CheckOption(T("Przez WireGuard przesyłaj tylko VXLAN, pomiń pozostałe AllowedIPs", "Send only VXLAN through WireGuard, skip other AllowedIPs"), _profile.RouteOnlyVtep);
 
         var vxlan = new Card(new ColumnLayout(Labeled(T("Adres routera w tunelu", "Router address in the tunnel"), _vtep), Labeled("VNI", _vni), Labeled(T("Port UDP", "UDP port"), _port),
-            Labeled(T("MTU karty (0 = dobierz)", "Adapter MTU (0 = automatic)"), _mtu), Labeled(T("Most na MikroTiku", "Bridge on MikroTik"), _bridge), Labeled(T("WireGuard na MikroTiku", "WireGuard on MikroTik"), _interface)), _onlyVxlan);
+            Labeled(T("MTU karty (0 = dobierz)", "Adapter MTU (0 = automatic)"), _mtu), Labeled(T("Most na MikroTiku", "Bridge on MikroTik"), _bridge), Labeled(T("WireGuard na MikroTiku", "WireGuard on MikroTik"), _interface)), _routeOnlyVtep);
         _useVxlan.CheckedChanged += (_, _) =>
         {
             vxlan.Skip(!_useVxlan.Checked);
@@ -70,7 +70,7 @@ internal sealed class TunnelEditPage : Page
     }
 
     private string FormState => string.Join('\u0001', _name.Value, ConfigText, _vtep.Value, _vni.Value, _port.Value, _mtu.Value, _bridge.Value, _interface.Value,
-        _atStart.Checked, _useVxlan.Checked, _onlyVxlan.Checked, SelectedOverride);
+        _atStart.Checked, _useVxlan.Checked, _routeOnlyVtep.Checked, SelectedOverride);
 
     private ProtectionOverride SelectedOverride => (ProtectionOverride)Math.Max(0, Array.FindIndex(_overrideOptions, o => o.Checked));
 
@@ -85,7 +85,7 @@ internal sealed class TunnelEditPage : Page
         s._showButton.SetText(_keysShown ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
         s._showButton.Visible = _keys.Count > 0 || _keysShown;
         s._overrideOptions[(int)SelectedOverride].Checked = true;
-        (s._atStart.Checked, s._useVxlan.Checked, s._onlyVxlan.Checked) = (_atStart.Checked, _useVxlan.Checked, _onlyVxlan.Checked);
+        (s._atStart.Checked, s._useVxlan.Checked, s._routeOnlyVtep.Checked) = (_atStart.Checked, _useVxlan.Checked, _routeOnlyVtep.Checked);
         return s;
     }
 
@@ -142,7 +142,7 @@ internal sealed class TunnelEditPage : Page
         catch (System.Security.Cryptography.CryptographicException e) { QuestionDialog.ShowWarning(this, T("Windows nie zaszyfrował klucza: ", "Windows could not encrypt the key: ") + e.Message); return; }
         _profile.Name = name;
         _profile.Vxlan = v;
-        _profile.OnlyVxlan = _onlyVxlan.Checked;
+        _profile.RouteOnlyVtep = _routeOnlyVtep.Checked;
         _profile.Bridge = _bridge.Value.Trim();
         _profile.WireGuardInterface = _interface.Value.Trim();
         _profile.ConnectAtStart = _atStart.Checked;

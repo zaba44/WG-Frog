@@ -58,8 +58,8 @@ public static class RouteCollisions
             {
                 if (!IpNetworks.Overlap(n, s.Network)) continue;
                 // A full tunnel always gives way to more specific networks, so it collides only with another full tunnel.
-                if (IpNetworks.IsDefault(n) != IpNetworks.IsDefault(s.Network)) continue;
-                if (IpNetworks.IsDefault(n) && s.Owner == NetworkOwner.LocalNetwork) continue;
+                if (IpNetworks.IsDefaultRoute(n) != IpNetworks.IsDefaultRoute(s.Network)) continue;
+                if (IpNetworks.IsDefaultRoute(n) && s.Owner == NetworkOwner.LocalNetwork) continue;
                 list.Add(new RouteCollision(n, s));
             }
         return list;
@@ -88,7 +88,7 @@ public static class RouteCollisions
         [.. routes.Where(t => !IsTechnical(t.Network)).GroupBy(t => t.Adapter).SelectMany(g =>
         {
             OccupiedNetwork[] s = [.. g.Distinct()];
-            return s.Where(a => !s.Any(b => b != a && !IpNetworks.IsDefault(b.Network) && b.Network.ContainsNetwork(a.Network)));
+            return s.Where(a => !s.Any(b => b != a && !IpNetworks.IsDefaultRoute(b.Network) && b.Network.ContainsNetwork(a.Network)));
         })];
 
     private static bool IsTechnical(IPNetwork s)
@@ -109,7 +109,7 @@ public static class RouteCollisions
 
     /// <summary>Collisions of a tunnel about to connect: of its routes, and of its address subnet when no route covers it.</summary>
     public static List<RouteCollision> FindForNew(List<IPNetwork> routes, IPNetwork[] addresses, List<OccupiedNetwork> occupied) =>
-        Find([.. routes, .. addresses.Where(a => !routes.Any(x => !IpNetworks.IsDefault(x) && x.ContainsNetwork(a)))], occupied);
+        Find([.. routes, .. addresses.Where(a => !routes.Any(x => !IpNetworks.IsDefaultRoute(x) && x.ContainsNetwork(a)))], occupied);
 
     public static List<IPAddress> ChosenBefore(TunnelProfile p, IPNetwork[] colliding, IReadOnlySet<IPAddress> protectedAddresses) =>
         [.. p.LastAddresses.Select(IPAddress.Parse).Where(a => colliding.Any(s => s.Contains(a)) && !protectedAddresses.Contains(a))];
@@ -177,7 +177,7 @@ public static class RouteCollisions
         HashSet<IPAddress> hosts = [.. occupied.Where(z => IpNetworks.IsSingleHost(z.Network)).Select(z => z.Network.BaseAddress)];
         IPAddress[] knownList = [.. known];
         var result = new List<IPAddress>();
-        foreach (IPNetwork s in colliding.Distinct().Where(s => !IpNetworks.IsDefault(s)))
+        foreach (IPNetwork s in colliding.Distinct().Where(s => !IpNetworks.IsDefaultRoute(s)))
         {
             IPAddress[] w = [.. knownList.Where(s.Contains)];
             result.AddRange((w.Length > 0 ? w : [IpNetworks.FirstHost(s)]).Where(a => !protectedAddresses.Contains(a) && !hosts.Contains(a)));

@@ -20,7 +20,7 @@ public sealed class SecurityRules
     [JsonPropertyName("Chronione")] public bool[] Protected { get; set; } = new bool[5];
     [JsonPropertyName("BlokujPoMinutach")] public int LockAfterMinutes { get; set; } = 5;
     [JsonPropertyName("BlokujPoSchowaniu")] public bool LockWhenHidden { get; set; } = true;
-    [JsonPropertyName("BlokujZWindows")] public bool LockWithWindows { get; set; } = true;
+    [JsonPropertyName("BlokujZWindows")] public bool LockOnSessionLock { get; set; } = true;
     [JsonPropertyName("Wyjatki")] public Dictionary<Guid, ProtectionOverride> Overrides { get; set; } = [];
     [JsonPropertyName("PinSol")] public byte[] PinSalt { get; set; } = [];
     [JsonPropertyName("PinSkrot")] public byte[] PinHash { get; set; } = [];
@@ -80,9 +80,9 @@ public sealed class Vault
 
     [JsonPropertyName("sol")] public byte[] Salt { get; set => field = value ?? []; } = [];
     [JsonPropertyName("iteracje")] public int Iterations { get; set; }
-    [JsonPropertyName("podHaslem")] public byte[] UnderPassword { get; set => field = value ?? []; } = [];
+    [JsonPropertyName("podHaslem")] public byte[] KeyUnderPassword { get; set => field = value ?? []; } = [];
     /// <summary>Null is skipped on saving, because a null array would be saved as empty, which looks like an envelope from another computer.</summary>
-    [JsonPropertyName("podKontem"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? UnderAccount { get; set; }
+    [JsonPropertyName("podKontem"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? KeyUnderAccount { get; set; }
     [JsonPropertyName("zasady")] public byte[] EncryptedRules { get; set => field = value ?? []; } = [];
 
     private byte[]? _key;
@@ -91,7 +91,7 @@ public sealed class Vault
 
     /// <summary>The file was brought from another computer or Windows account.</summary>
     [JsonIgnore] public bool IsForeign { get; private set; }
-    [JsonIgnore] public bool AsksPasswordAtStart => UnderAccount == null;
+    [JsonIgnore] public bool AsksPasswordAtStart => KeyUnderAccount == null;
     [JsonIgnore] public SecurityRules Rules { get; private set; } = new() { Protected = [true, true, true, true, true] };   // until the vault opens we do not know what is allowed
 
     // For tests: "another computer" is an account that cannot open the envelope.
@@ -101,19 +101,19 @@ public sealed class Vault
     public static Vault CreateNew(string password, SecurityRules rules, bool passwordAtStart, int iterations = Cipher.Iterations)
     {
         var s = new Vault { _key = RandomNumberGenerator.GetBytes(Cipher.KeyLength), Salt = RandomNumberGenerator.GetBytes(Cipher.SaltLength), Iterations = iterations, Rules = rules };
-        s.UnderPassword = Cipher.Encrypt(Cipher.KeyFromPassword(password, s.Salt, iterations), s._key, KeyLabel);
+        s.KeyUnderPassword = Cipher.Encrypt(Cipher.KeyFromPassword(password, s.Salt, iterations), s._key, KeyLabel);
         s.SetPasswordAtStart(passwordAtStart);
         s.StoreRules();
         return s;
     }
 
-    public void SetPasswordAtStart(bool require) => UnderAccount = require ? null : ProtectWithAccount(_key ?? throw new VaultLockedException());
+    public void SetPasswordAtStart(bool require) => KeyUnderAccount = require ? null : ProtectWithAccount(_key ?? throw new VaultLockedException());
 
     /// <summary>After loading the file: no questions, if it is the same Windows account.</summary>
     public void OpenWithAccount()
     {
-        if (UnderAccount == null) return;
-        try { Accept(OpenAccountEnvelope(UnderAccount)); }
+        if (KeyUnderAccount == null) return;
+        try { Accept(OpenAccountEnvelope(KeyUnderAccount)); }
         catch (CryptographicException) { IsForeign = true; }
     }
 
@@ -121,14 +121,14 @@ public sealed class Vault
     public bool OpenWithPassword(string password)
     {
         byte[] k;
-        try { k = Cipher.Decrypt(Cipher.KeyFromPassword(password, Salt, Iterations), UnderPassword, KeyLabel); }
+        try { k = Cipher.Decrypt(Cipher.KeyFromPassword(password, Salt, Iterations), KeyUnderPassword, KeyLabel); }
         catch (CryptographicException) { return false; }
         // An envelope replaced in the file opens with its own password but hides a different key. It must not unlock an open vault.
         if (_key != null && !CryptographicOperations.FixedTimeEquals(k, _key)) return false;
         if (_key == null) Accept(k);
         if (IsForeign)
         {
-            UnderAccount = ProtectWithAccount(k);
+            KeyUnderAccount = ProtectWithAccount(k);
             IsForeign = false;
         }
         if (Rules.FailedAttempts > 0)

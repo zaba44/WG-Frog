@@ -24,7 +24,7 @@ public static unsafe partial class WindowsNetwork
     public const int Metric = 9000;
 
     // Rules are removed by name, so the service has its own. Otherwise closing the window would take them away from the service's running tunnels.
-    private static readonly string OwnerSuffix = Service.ServiceInstaller.IsThisProcess ? ", usluga)" : ")";
+    private static readonly string OwnerSuffix = Service.ServiceInstaller.IsRunningFromServiceCopy ? ", usluga)" : ")";
     private static readonly string RuleName = "FrogVXLAN (odbior VXLAN" + OwnerSuffix, WireGuardRuleName = "FrogVXLAN (WireGuard" + OwnerSuffix;
 
     // MIB_IPINTERFACE_ROW (netioapi.h), 168 bytes. We change a few fields; the rest goes back as it came.

@@ -22,7 +22,7 @@ public class PeerLivenessTests
             (_w, _p) = (_w + w, _p + p);
             _c.Add([new PeerStatus(key, _w, _p, null, null, [], 0)], _now += 1000);
         }
-        return _c.SilentFor(key);
+        return _c.SilentSeconds(key);
     }
     private long _w, _p;
 
@@ -61,14 +61,14 @@ public class PeerLivenessTests
     public void Short_route_loss_without_traffic_raises_no_alarm()
     {
         for (int i = 0; i < 60; i++) _c.Add([new PeerStatus("a", 0, 0, null, null, [], 0)], _now += 1000, _ => i is > 5 and < 15);
-        Assert.Null(_c.SilentFor("a"));
+        Assert.Null(_c.SilentSeconds("a"));
     }
 
     [Fact]
     public void No_route_to_the_server_is_silence_too()
     {
         for (int i = 0; i < 30; i++) _c.Add([new PeerStatus("a", 0, 0, null, null, [], 0)], _now += 1000, _ => true);
-        Assert.NotNull(_c.SilentFor("a"));
+        Assert.NotNull(_c.SilentSeconds("a"));
         Assert.True(Networking.WindowsNetwork.HasRoute(System.Net.IPAddress.Loopback));
         Assert.True(Networking.WindowsNetwork.HasRoute(System.Net.IPAddress.IPv6Loopback));
     }
@@ -77,8 +77,8 @@ public class PeerLivenessTests
     public void Each_peer_is_assessed_separately()
     {
         for (int i = 1; i <= 40; i++) _c.Add([new PeerStatus("zywy", i * 500, i * 500, null, null, [], 0), new PeerStatus("martwy", i * 148, 0, null, null, [], 0)], _now += 1000);
-        Assert.Null(_c.SilentFor("zywy"));
-        Assert.NotNull(_c.SilentFor("martwy"));
+        Assert.Null(_c.SilentSeconds("zywy"));
+        Assert.NotNull(_c.SilentSeconds("martwy"));
     }
 
     [Fact]
@@ -167,10 +167,10 @@ public class WindowsStartupTests
         var old = WindowsStartup.ParseXml(WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8"))!;
         Assert.Null(old.DataFolder);
         Assert.Equal(@"C:\Narzedzia", old.Folder);
-        Assert.True(old.Enabled);
+        Assert.True(old.IsEnabledAndElevated);
         string xml = WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8");
-        Assert.False(WindowsStartup.ParseXml(xml.Replace("HighestAvailable", "LeastPrivilege"))!.Enabled);
-        Assert.False(WindowsStartup.ParseXml(xml.Replace("<Priority>", "<Enabled>false</Enabled><Priority>"))!.Enabled);
+        Assert.False(WindowsStartup.ParseXml(xml.Replace("HighestAvailable", "LeastPrivilege"))!.IsEnabledAndElevated);
+        Assert.False(WindowsStartup.ParseXml(xml.Replace("<Priority>", "<Enabled>false</Enabled><Priority>"))!.IsEnabledAndElevated);
         // The parameter alone is not enough; the file being started counts.
         Assert.Null(WindowsStartup.ParseXml(WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", WindowsStartup.BuildArguments(@"C:\X")).Replace("UTF-16", "UTF-8"))!.DataFolder);
     }

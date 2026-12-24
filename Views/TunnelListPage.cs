@@ -293,7 +293,7 @@ internal sealed class TunnelListPage : Page
                 l.Add(T($"Trasy: {(t.LastRequest?.Routes is { Count: > 0 } r ? string.Join(", ", r) : "brak")}", $"Routes: {(t.LastRequest?.Routes is { Count: > 0 } r2 ? string.Join(", ", r2) : "none")}"));
                 l.Add(T($"Klucz publiczny tego komputera: {s.PublicKey}", $"This computer's public key: {s.PublicKey}"));
             }
-            if (s.Vxlan != null) l.Add(T($"VXLAN: {s.Vxlan}. Ramki: {s.VxlanCounters}", $"VXLAN: {s.Vxlan}. Frames: {s.VxlanCounters}"));
+            if (s.VxlanText != null) l.Add(T($"VXLAN: {s.VxlanText}. Ramki: {s.VxlanCounters}", $"VXLAN: {s.VxlanText}. Frames: {s.VxlanCounters}"));
         }
         string text = (l.Count > 0 ? string.Join("\r\n", l) + "\r\n\r\n" : "") + _window.LogText;
         TextBox p = _details.Inner;

@@ -21,7 +21,7 @@ internal sealed partial class MainWindow : Form
     private readonly List<TunnelProcess> _tunnels = [];
 
     /// <summary>Tunnels turned on automatically that failed. Right after sign-in there is often no internet yet.</summary>
-    private readonly HashSet<TunnelProcess> _retried = [];
+    private readonly HashSet<TunnelProcess> _pendingRetries = [];
     private long _retryUntil;
 
     /// <summary>Automatic connections whose error has already been reported.</summary>
@@ -92,9 +92,9 @@ internal sealed partial class MainWindow : Form
         foreach (string n in connectNow)
             if (!_tunnels.Any(t => t.Profile.Name.Equals(n, StringComparison.OrdinalIgnoreCase))) Log(T($"Nie ma tunelu o nazwie „{n}”.", $"There is no tunnel named “{n}”."));
         // WatchNetworks connects those with trusted networks once it is known where the computer is.
-        bool networks = _tunnels.Any(t => t.Service == null && t.Profile.FollowsNetworks);
-        TunnelProcess[] start = [.. _tunnels.Where(t => t.Service == null).Where(t => t.Profile is { ConnectAtStart: true, FollowsNetworks: false } || connectNow.Contains(t.Profile.Name, StringComparer.OrdinalIgnoreCase))];
-        if (Vault is { IsForeign: true }) { _noRule = true; Log(T("Tunele pochodzą z innego komputera albo konta Windows. Czekam na hasło główne. Tym razem żaden nie połączy się sam, bo poprzedni komputer może ich jeszcze używać.", "The tunnels come from another computer or Windows account. Waiting for the master password. This time none will connect automatically, because the previous computer may still be using them.")); return; }
+        bool networks = _tunnels.Any(t => t.Service == null && t.Profile.UsesTrustedNetworks);
+        TunnelProcess[] start = [.. _tunnels.Where(t => t.Service == null).Where(t => t.Profile is { ConnectAtStart: true, UsesTrustedNetworks: false } || connectNow.Contains(t.Profile.Name, StringComparer.OrdinalIgnoreCase))];
+        if (Vault is { IsForeign: true }) { _suppressAutoConnect = true; Log(T("Tunele pochodzą z innego komputera albo konta Windows. Czekam na hasło główne. Tym razem żaden nie połączy się sam, bo poprzedni komputer może ich jeszcze używać.", "The tunnels come from another computer or Windows account. Waiting for the master password. This time none will connect automatically, because the previous computer may still be using them.")); return; }
         if (Vault is { IsOpen: false })
         {
             _afterUnlock = start;
@@ -108,7 +108,7 @@ internal sealed partial class MainWindow : Form
             Log(T($"[{t.Profile.Name}] Nie łączę z parametru --polacz, bo połączenie tego tunelu wymaga PIN-u albo hasła.", $"[{t.Profile.Name}] Ignoring --connect, because connecting this tunnel requires a PIN or password."));
             start = [.. start.Where(x => x != t)];
         }
-        foreach (TunnelProcess t in start.Where(t => t.Profile.FollowsNetworks)) t.Rule.MarkManual();
+        foreach (TunnelProcess t in start.Where(t => t.Profile.UsesTrustedNetworks)) t.Rule.MarkManual();
         await ConnectAutomatically(start);
     }
 
@@ -141,8 +141,8 @@ internal sealed partial class MainWindow : Form
     private async Task ConnectAutomatically(TunnelProcess[] tunnels)
     {
         _retryUntil = Environment.TickCount64 + 10 * 60_000;
-        _retried.UnionWith(tunnels);
-        foreach (TunnelProcess t in tunnels) if (_retried.Contains(t)) 
+        _pendingRetries.UnionWith(tunnels);
+        foreach (TunnelProcess t in tunnels) if (_pendingRetries.Contains(t)) 
             {
                 await Connect(t, automatic: true);   // the user may have decided in the meantime
                 await t.WaitForRoutes();
@@ -281,7 +281,7 @@ internal sealed partial class MainWindow : Form
             if (t.Service != null) return;   // stays without consent to disconnect
         }
         _tunnels.Remove(t);
-        _retried.Remove(t);
+        _pendingRetries.Remove(t);
         if (Vault is { } s && s.Rules.Overrides.Remove(t.Profile.Id)) s.StoreRules();
         _selected = _tunnels.FirstOrDefault();
         Save();
@@ -328,21 +328,21 @@ internal sealed partial class MainWindow : Form
     {
         var p = new TunnelProfile { Name = t.Name, ConfigText = t.ConfigText };
         if (t.Backup is { } k)
-            (p.Vxlan, p.OnlyVxlan, p.Bridge, p.WireGuardInterface, p.ConnectAtStart, p.IsFavorite, p.LastAddresses, p.WholeNetworks) = (k.Vxlan, k.OnlyVxlan, k.Bridge, k.WireGuardInterface, k.ConnectAtStart && autostart, k.IsFavorite, k.LastAddresses, k.WholeNetworks);
-        if (t.Backup is { } z) p.NotInNetworks = [.. z.TrustedNetworks.Select(s => s.Id)];
+            (p.Vxlan, p.RouteOnlyVtep, p.Bridge, p.WireGuardInterface, p.ConnectAtStart, p.IsFavorite, p.LastAddresses, p.ApprovedOverlaps) = (k.Vxlan, k.RouteOnlyVtep, k.Bridge, k.WireGuardInterface, k.ConnectAtStart && autostart, k.IsFavorite, k.LastAddresses, k.ApprovedOverlaps);
+        if (t.Backup is { } z) p.DisconnectInNetworks = [.. z.TrustedNetworks.Select(s => s.Id)];
         return p;
     }
 
     private Task Toggle(TunnelProcess t)
     {
-        _retried.Remove(t);   // from now on the user decides
+        _pendingRetries.Remove(t);   // from now on the user decides
         t.Rule.MarkManual();
         return t.IsActive ? Disconnect(t, false) : Connect(t);
     }
 
     private async Task Disconnect(TunnelProcess t, bool force)
     {
-        _retried.Remove(t);
+        _pendingRetries.Remove(t);
         t.Rule.MarkManual();
         Task work = t.Disconnect(force);
         RefreshState();
@@ -372,12 +372,12 @@ internal sealed partial class MainWindow : Form
         try { z = await Prepare(t, automatic, ask); }
         catch (CryptographicException)
         {
-            _retried.Remove(t);
+            _pendingRetries.Remove(t);
             Report(UnreadableText);
         }
         catch (Exception e) { Report(e.Message); }
         finally { _asking = false; }
-        if (z == null || automatic && (!_retried.Contains(t) || !NetworkAllows(t))) { RefreshState(); return; }
+        if (z == null || automatic && (!_pendingRetries.Contains(t) || !NetworkAllows(t))) { RefreshState(); return; }
         await StartTunnel(t, z);
 
         void Report(string error)
@@ -457,7 +457,7 @@ internal sealed partial class MainWindow : Form
             try { return await Task.Run(() => ConnectPlan.Automatic(p, t.Adapter, s => Log($"[{p.Name}] {s}"))); }
             catch (UnresolvedCollisionException)
             {
-                _retried.Remove(t);
+                _pendingRetries.Remove(t);
                 _reported.Add(t);
                 _tray?.Notify(T($"{(IsLocked ? "Tunel" : p.Name)}: nie połączono", $"{(IsLocked ? "Tunnel" : p.Name)}: not connected"), T("Sieci się pokrywają z innym połączeniem. Włącz ten tunel ręcznie i wybierz, co zrobić.", "Its networks overlap with another connection. Turn this tunnel on manually and choose what to do."), true);
                 throw;
@@ -471,12 +471,12 @@ internal sealed partial class MainWindow : Form
                 if (!await RunBusy(() => AdapterInstaller.Create(Log))) throw new InvalidOperationException(T("Nie udało się założyć karty VXLAN. Szczegóły są w dzienniku.", "Could not create the VXLAN adapter. See the log for details."));
             }
         }
-        var z = new WorkerRequest { Name = p.Name, Id = p.Id, WireGuard = p.ConfigText, Vxlan = p.Vxlan };
+        var z = new WorkerRequest { Name = p.Name, Id = p.Id, WireGuardConfigText = p.ConfigText, Vxlan = p.Vxlan };
         if (!p.HasWireGuard) return z;
 
-        WireGuardConfig k = WireGuardConfig.Parse(z.WireGuard);
+        WireGuardConfig k = WireGuardConfig.Parse(z.WireGuardConfigText);
         List<IPNetwork> routes = p.RoutesFor(k);
-        z.Dns = p.Vxlan == null || !p.OnlyVxlan;
+        z.ApplyDns = p.Vxlan == null || !p.RouteOnlyVtep;
         IPNetwork[] addresses = [.. k.Addresses.Select(a => a.Network)];
         // With "Resolve" the tunnel is still running, and its own routes and the network behind VXLAN are not a collision.
         string[] own = t.IsActive && p.Vxlan != null ? [t.Adapter, AdapterInstaller.AdapterName] : [t.Adapter];
@@ -490,10 +490,10 @@ internal sealed partial class MainWindow : Form
             QuestionDialog.Ask(this, T("Sieci już się nie pokrywają, więc nie ma czego zmieniać.", "The networks no longer overlap, so there is nothing to change."), false, "OK");
             return null;
         }
-        bool existed = collisions.Count > 0 && collisions.All(x => x.ConsentKey(gateways) is { } key && p.WholeNetworks.Contains(key));
+        bool existed = collisions.Count > 0 && collisions.All(x => x.ConsentKey(gateways) is { } key && p.ApprovedOverlaps.Contains(key));
         if (!ask)
         {
-            (collisions, List<RouteCollision> accepted) = RouteCollisions.Split(collisions, p.WholeNetworks, gateways);
+            (collisions, List<RouteCollision> accepted) = RouteCollisions.Split(collisions, p.ApprovedOverlaps, gateways);
             foreach (RouteCollision columnWidth in accepted) Log(T($"[{p.Name}] {columnWidth.Notice} Tak wybrano poprzednio.", $"[{p.Name}] {columnWidth.Notice} This is what you chose before."));
         }
         if (collisions.Count > 0)
@@ -515,14 +515,14 @@ internal sealed partial class MainWindow : Form
             string[] keys = [.. collisions.Select(x => x.ConsentKey(gateways)).OfType<string>().Distinct()];
             if (keys.Length > 0)
             {
-                p.WholeNetworks = [.. p.WholeNetworks.Except(keys), .. w.Decision == CollisionDecision.Anyway ? keys : []];
+                p.ApprovedOverlaps = [.. p.ApprovedOverlaps.Except(keys), .. w.Decision == CollisionDecision.Anyway ? keys : []];
                 Save();
             }
             switch (w.Decision)
             {
                 case CollisionDecision.HostsOnly:
                     routes = RouteCollisions.Narrow(routes, colliding, w.Addresses);
-                    z.AddressesAsHosts = addresses.Any(a => colliding.Any(s => s.ContainsNetwork(a)));
+                    z.UseHostPrefixes = addresses.Any(a => colliding.Any(s => s.ContainsNetwork(a)));
                     p.LastAddresses = [.. w.Addresses.Select(a => a.ToString())];
                     Save();
                     break;
@@ -548,7 +548,7 @@ internal sealed partial class MainWindow : Form
 
     private async Task KillAll()
     {
-        _retried.Clear();
+        _pendingRetries.Clear();
         foreach (TunnelProcess t in _tunnels) t.Rule.MarkManual();
         await Task.WhenAll(_tunnels.Where(t => t.IsActive).Select(t => t.Disconnect(true)));
         await RunBusy(() =>
@@ -603,7 +603,7 @@ internal sealed partial class MainWindow : Form
         _ = PollService();
         WatchNetworks();
         if (_ticks++ % 5 == 0) _ = WatchCollisions();
-        if (_ticks % 20 == 0 && _retried.Count > 0) _ = RetryFailed();
+        if (_ticks % 20 == 0 && _pendingRetries.Count > 0) _ = RetryFailed();
         CheckIdle();
         RefreshState();
         _tray?.RefreshState(_store.Settings);
@@ -614,11 +614,11 @@ internal sealed partial class MainWindow : Form
         // A tunnel with trusted networks should always run outside them, so after 10 minutes it keeps trying, only less often.
         if (Environment.TickCount64 > _retryUntil)
         {
-            _retried.RemoveWhere(t => !t.Profile.FollowsNetworks);
+            _pendingRetries.RemoveWhere(t => !t.Profile.UsesTrustedNetworks);
             if (_ticks % 120 != 0) return;
         }
-        _retried.RemoveWhere(t => t.View == TunnelView.Connected && !t.Profile.FollowsNetworks);
-        foreach (TunnelProcess t in _retried.Where(t => !t.IsActive && NetworkAllows(t)).ToArray())
+        _pendingRetries.RemoveWhere(t => t.View == TunnelView.Connected && !t.Profile.UsesTrustedNetworks);
+        foreach (TunnelProcess t in _pendingRetries.Where(t => !t.IsActive && NetworkAllows(t)).ToArray())
         {
             await Connect(t, automatic: true);
             await t.WaitForRoutes();
@@ -631,7 +631,7 @@ internal sealed partial class MainWindow : Form
     /// </summary>
     private async Task WatchCollisions()
     {
-        TunnelProcess[] active = [.. _tunnels.Where(t => t.Phase == TunnelPhase.Connected && t.Profile.HasWireGuard)];
+        TunnelProcess[] active = [.. _tunnels.Where(t => t.Phase == TunnelPhase.Running && t.Profile.HasWireGuard)];
         if (active.Length == 0 || _checking) return;
         _checking = true;
         try
@@ -641,7 +641,7 @@ internal sealed partial class MainWindow : Form
             {
                 List<RouteCollision> k = RouteCollisions.Find(occupied.Where(s => s.Adapter == t.Adapter).Select(s => s.Network), occupied.Where(s => s.Adapter != t.Adapter));
                 k.RemoveAll(x => x.New != x.Occupied.Network && (IpNetworks.IsSingleHost(x.New) || IpNetworks.IsSingleHost(x.Occupied.Network)));
-                var (unresolved, accepted) = RouteCollisions.Split(k, t.Profile.WholeNetworks, gateways);
+                var (unresolved, accepted) = RouteCollisions.Split(k, t.Profile.ApprovedOverlaps, gateways);
                 t.OverlapText = string.Join(" ", accepted.Select(x => x.Notice));
                 string text = string.Join(" ", unresolved.Select(x => x.Description));
                 if (text == t.CollisionText) continue;
@@ -665,6 +665,6 @@ internal sealed partial class MainWindow : Form
         _lines.Add($"{DateTime.Now:HH:mm:ss}  {text}");
         if (_lines.Count > 400) _lines.RemoveRange(0, 100);
         string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {text}";
-        UserData.AsUser(() => LogFile.Append(LogPath, line));
+        UserData.RunWithDataAccess(() => LogFile.Append(LogPath, line));
     }
 }

@@ -47,7 +47,7 @@ partial class MainWindow : IMessageFilter, SecurityPage.ISecurityHost
 
     private void LockWithWindows()
     {
-        try { BeginInvoke(() => { if (Vault is { Rules.LockWithWindows: true }) LockNow(); }); }
+        try { BeginInvoke(() => { if (Vault is { Rules.LockOnSessionLock: true }) LockNow(); }); }
         catch (InvalidOperationException) { /* the window is just closing */ }
     }
 
@@ -237,10 +237,10 @@ partial class MainWindow : IMessageFilter, SecurityPage.ISecurityHost
         try { Vault!.SetPasswordAtStart(yes); }
         catch (CryptographicException e) { QuestionDialog.ShowWarning(this, T("Windows nie zaszyfrował klucza: ", "Windows could not encrypt the key: ") + e.Message); return; }
         if (!Save() || !yes || _stopping) return;
-        string[] old = [.. new[] { TunnelStore.BeforePasswordPath, TunnelStore.NewPath, TunnelStore.LegacyPath }.Where(p => UserData.AsUser(() => File.Exists(p)))];
+        string[] old = [.. new[] { TunnelStore.BeforePasswordPath, TunnelStore.NewPath, TunnelStore.LegacyPath }.Where(p => UserData.RunWithDataAccess(() => File.Exists(p)))];
         if (old.Length == 0 || !QuestionDialog.Confirm(this, T($"Obok programu są starsze kopie tuneli, które nadal otworzy samo konto Windows: {string.Join(", ", old.Select(Path.GetFileName))}. Usunąć je na stałe? ", $"Older copies of your tunnels, which your Windows account alone can still open, are stored next to the program: {string.Join(", ", old.Select(Path.GetFileName))}. Delete them permanently? ") +
             T("Bez nich nie wrócisz do wersji programu starszej niż 0.5.", "Without them you cannot go back to a version older than 0.5."), T("Usuń kopie", "Delete copies"), true)) return;
-        try { foreach (string p in old) UserData.AsUser(() => File.Delete(p)); }
+        try { foreach (string p in old) UserData.RunWithDataAccess(() => File.Delete(p)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { QuestionDialog.ShowWarning(this, T("Nie udało się usunąć kopii: ", "Could not delete the copies: ") + e.Message); }
     }
 
@@ -281,7 +281,7 @@ partial class MainWindow : IMessageFilter, SecurityPage.ISecurityHost
     public void SaveConf(TunnelProcess t)
     {
         if (!Allow(ProtectedAction.Keys, T("Eksport kluczy", "Exporting keys"))) return;
-        if (AskWhereToSave(TunnelBackup.ToFileName(t.Profile.Name) + ".conf", T("Konfiguracja WireGuard|*.conf", "WireGuard configuration|*.conf")) is not { } file || !Allow(ProtectedAction.Keys, T("Eksport kluczy", "Export keys")) || !TrySaveFile(() => { byte[] data = TunnelBackup.Conf(t.Profile); UserData.AsUser(() => FileSaver.Save(file, data)); })) return;
+        if (AskWhereToSave(TunnelBackup.ToFileName(t.Profile.Name) + ".conf", T("Konfiguracja WireGuard|*.conf", "WireGuard configuration|*.conf")) is not { } file || !Allow(ProtectedAction.Keys, T("Eksport kluczy", "Export keys")) || !TrySaveFile(() => { byte[] data = TunnelBackup.Conf(t.Profile); UserData.RunWithDataAccess(() => FileSaver.Save(file, data)); })) return;
         Log(T($"[{t.Profile.Name}] Wyeksportowano konfigurację.", $"[{t.Profile.Name}] Configuration exported."));
         QuestionDialog.Ask(this, T($"Zapisano {Path.GetFileName(file)}.\n\nKlucz prywatny jest w tym pliku otwartym tekstem. Ten sam tunel włączaj tylko w jednym programie naraz.", $"Saved {Path.GetFileName(file)}.\n\nThe private key in this file is plain text. Use the same tunnel in only one program at a time."), false, "OK");
     }

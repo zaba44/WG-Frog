@@ -59,14 +59,14 @@ public class CompatibilityTests
             Assert.True(vault.OpenWithPassword(Password));
             TunnelProfile p = Assert.Single(m.Tunnels);
             Assert.Contains("10.249.0.2/32", p.ConfigText);
-            Assert.True(p.ConnectAtStart && p.IsFavorite && p.BeforeSignIn && !p.OnlyVxlan);
+            Assert.True(p.ConnectAtStart && p.IsFavorite && p.BeforeSignIn && !p.RouteOnlyVtep);
             Assert.Equal((4790, 1300, 47u), (p.Vxlan!.Port, p.Vxlan.Mtu, p.Vxlan.Vni));
             Assert.Equal("Biuro", Assert.Single(m.NetworksFor(p)).Name);
             Assert.Equal((AppTheme.Dark, AppLanguage.English), (m.Settings.Theme, m.Settings.Language));
 
             SecurityRules z = vault.Rules;
             Assert.Equal([true, true, false, true, false], z.Protected);
-            Assert.Equal((17, false, false), (z.LockAfterMinutes, z.LockWhenHidden, z.LockWithWindows));
+            Assert.Equal((17, false, false), (z.LockAfterMinutes, z.LockWhenHidden, z.LockOnSessionLock));
             Assert.Equal(ProtectionOverride.AlwaysAsk, z.OverrideFor(p.Id));
             Assert.Equal(PinResult.Wrong, vault.CheckPin("0000", () => true));
             Assert.Equal(PinResult.Correct, vault.CheckPin("2580", () => true));

@@ -25,7 +25,7 @@ internal static unsafe partial class GenuineFiles
         foreach (var (name, sum) in Libraries)
         {
             string file = Path.Combine(source, name), target = Path.Combine(destination, name);
-            if (!File.Exists(file)) continue;   // CopyFiles notices when the needed one is missing
+            if (!File.Exists(file)) continue;   // ServiceInstaller.CopyProgram has already checked the needed one
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, true);
             using FileStream f = File.OpenRead(target);
@@ -47,13 +47,13 @@ internal static unsafe partial class GenuineFiles
     public static void CopyProgram(string file, string target)
     {
         using FileStream z = new(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (!IsImageOf(z.SafeFileHandle, GetModuleHandle(null))) throw Replaced(file);
+        if (!MatchesLoadedImage(z.SafeFileHandle, GetModuleHandle(null))) throw Replaced(file);
         using FileStream k = File.Create(target);
         z.CopyTo(k);
     }
 
     /// <summary>Whether the open file is the one Windows loaded the module from. Windows returns its current name, also after a rename.</summary>
-    internal static bool IsImageOf(SafeFileHandle file, nint module)
+    internal static bool MatchesLoadedImage(SafeFileHandle file, nint module)
     {
         const int n = 32768;
         const uint nt = 2, opened = 8;   // VOLUME_NAME_NT, FILE_NAME_OPENED (a short 8.3 name stays short)

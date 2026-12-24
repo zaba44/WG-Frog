@@ -81,7 +81,7 @@ public static class TunnelImport
             // Two tunnels in a backup may have the same .conf and different VXLAN, so it is compared only with what is already in the program.
             if ((backup != null ? earlier : known).TryGetValue(ComputeHash(text), out string? exists)) { result.Add(new(name, "", ImportState.AlreadyExists, T($"Ta sama konfiguracja jest już jako „{exists}”.", $"The same configuration already exists as “{exists}”."))); return; }
 
-            string next = FreeName(name, names);
+            string next = GetUniqueName(name, names);
             if (TunnelProfile.ValidateName(next) is { } problem) { result.Add(new(name, "", ImportState.Error, problem)); return; }
             names.Add(next);
             known[ComputeHash(text)] = next;
@@ -100,7 +100,7 @@ public static class TunnelImport
         return n > MaxFileSize ? null : Encoding.UTF8.GetString(b, 0, n);
     }
 
-    public static string FreeName(string name, IReadOnlySet<string> occupied)
+    public static string GetUniqueName(string name, IReadOnlySet<string> occupied)
     {
         string result = name;
         for (int i = 2; occupied.Contains(result); i++)

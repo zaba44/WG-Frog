@@ -53,7 +53,7 @@ public sealed class VaultTests : IDisposable
     {
         WithTunnels(1).Reencrypt(Vault.CreateNew(Password, new SecurityRules(), false, FewIterations));
         Vault foreign = Vault.CreateNew("haslo wlamywacza", new SecurityRules(), false, FewIterations), s = Load().Vault!;
-        (s.Salt, s.UnderPassword) = (foreign.Salt, foreign.UnderPassword);
+        (s.Salt, s.KeyUnderPassword) = (foreign.Salt, foreign.KeyUnderPassword);
         Assert.False(s.OpenWithPassword("haslo wlamywacza"));
     }
 

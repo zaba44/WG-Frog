@@ -29,10 +29,10 @@ public sealed class ServiceTests : IDisposable
     {
         MakePlan = (p, _, _) => plan?.Invoke(p) ?? new WorkerRequest { Name = p.Name, Routes = ["10.8.0.0/24"] },
         WindowsStart = () => _atStart,
-        ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); (t.LastRequest, t.Phase) = (z, TunnelPhase.Connected); return Task.CompletedTask; },
+        ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); (t.LastRequest, t.Phase) = (z, TunnelPhase.Running); return Task.CompletedTask; },
     };
 
-    private static void WaitFor(Func<bool> what) => Assert.True(SpinWait.SpinUntil(what, 5000));
+    private static void WaitFor(Func<bool> what) => Assert.True(SpinWait.SpinUntil(what, 20_000));   // the first tests share the processor with drawing all pages
 
     [Fact]
     public void Connects_at_start_and_manual_disconnect_lasts_until_the_next_one()
@@ -52,7 +52,7 @@ public sealed class ServiceTests : IDisposable
         b.Tick();
         WaitFor(() => connected.Count == 1);
         ServiceTunnelState s = b.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single();
-        Assert.Equal((TunnelPhase.Connected, MakeEntry("biuro", 1).ComputeHash()), (s.Phase, s.Hash));
+        Assert.Equal((TunnelPhase.Running, MakeEntry("biuro", 1).ComputeHash()), (s.Phase, s.Hash));
 
         Assert.Equal(TunnelPhase.Disconnected, b.Execute(new ServiceCommand { Action = ServiceCommand.Disconnect, Id = s.Id }).Tunnels.Single().Phase);
         b.OnNetworkChanged();
@@ -82,10 +82,10 @@ public sealed class ServiceTests : IDisposable
         WaitFor(() => p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels[0].Phase == TunnelPhase.Error);
         Assert.Contains("zajęta", p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels[0].Error);
         // The window passes the choice, but the configuration stays the service's own.
-        var foreign = new WorkerRequest { Name = "podstawiona", WireGuard = "inna", Routes = ["10.8.1.7/32"] };
+        var foreign = new WorkerRequest { Name = "podstawiona", WireGuardConfigText = "inna", Routes = ["10.8.1.7/32"] };
         ServiceReply o = p.Execute(new ServiceCommand { Action = ServiceCommand.Connect, Id = MakeEntry("", 1).Id, Request = foreign });
-        Assert.Equal((TunnelPhase.Connected, "10.8.1.7/32"), (o.Tunnels[0].Phase, o.Tunnels[0].Routes.Single()));
-        Assert.Equal(("biuro", MakeEntry("biuro", 1).ConfigText), (foreign.Name, foreign.WireGuard));
+        Assert.Equal((TunnelPhase.Running, "10.8.1.7/32"), (o.Tunnels[0].Phase, o.Tunnels[0].Routes.Single()));
+        Assert.Equal(("biuro", MakeEntry("biuro", 1).ConfigText), (foreign.Name, foreign.WireGuardConfigText));
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed class ServiceTests : IDisposable
         WaitFor(() => connected.Count == 1);
         Thread.Sleep(600);
         Assert.Single(connected);
-        connected[0].Phase = TunnelPhase.Connected;
+        connected[0].Phase = TunnelPhase.Running;
         WaitFor(() => connected.Count == 2);
     }
 
@@ -223,7 +223,7 @@ public sealed class ServiceTests : IDisposable
     public void Only_system_and_administrators_have_access()
     {
         string[] allowed = ["S-1-5-18", "S-1-5-32-544"];
-        DirectorySecurity f = ServiceInstaller.SystemOnlyAccess();
+        DirectorySecurity f = ServiceInstaller.CreateSystemAndAdministratorsAccess();
         Assert.True(f.AreAccessRulesProtected);
         Assert.Equal(allowed, f.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
         var k = WindowsService.BuildAccess().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
@@ -245,7 +245,7 @@ public sealed class ServiceTests : IDisposable
         t.Accept(new ServiceTunnelState { Phase = TunnelPhase.Disconnected }, before);   // a reply from before the command
         Assert.Equal(TunnelPhase.Connecting, t.Phase);
         await Task.Delay(40);
-        t.Accept(new ServiceTunnelState { Phase = TunnelPhase.Connected, SinceUtc = DateTime.UtcNow, Status = new TunnelStatus { Handshake = 3 }, Routes = ["10.8.1.0/24"] }, Environment.TickCount64);
+        t.Accept(new ServiceTunnelState { Phase = TunnelPhase.Running, SinceUtc = DateTime.UtcNow, Status = new TunnelStatus { SecondsSinceHandshake = 3 }, Routes = ["10.8.1.0/24"] }, Environment.TickCount64);
         Assert.Equal(TunnelView.Connected, t.View);
         Assert.Equal("10.8.1.0/24", t.LastRequest!.Routes.Single());
         await t.Disconnect(false);
@@ -364,7 +364,7 @@ public sealed class ServiceTests : IDisposable
         string pattern = Path.Combine(Environment.SystemDirectory, "version.dll");
         File.Copy(pattern, a);
         nint module = System.Runtime.InteropServices.NativeLibrary.Load(a);
-        bool IsThis(string file) { using FileStream p = new(file, FileMode.Open, FileAccess.Read, FileShare.Read); return GenuineFiles.IsImageOf(p.SafeFileHandle, module); }
+        bool IsThis(string file) { using FileStream p = new(file, FileMode.Open, FileAccess.Read, FileShare.Read); return GenuineFiles.MatchesLoadedImage(p.SafeFileHandle, module); }
         try
         {
             Assert.True(IsThis(a));

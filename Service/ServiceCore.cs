@@ -133,7 +133,7 @@ public sealed class ServiceCore
         ServiceItem[] all;
         lock (_syncRoot) all = [.. _tunnels];
         long now = Environment.TickCount64;
-        if (all.Any(p => p.Entry.Networks.Count > 0)) Sensor.Tick(all.Any(p => p.Entry.Networks.Any(s => s.ByWifi)));
+        if (all.Any(p => p.Entry.Networks.Count > 0)) Sensor.Tick(all.Any(p => p.Entry.Networks.Any(s => s.MatchByWifiName)));
         foreach (ServiceItem p in all)
         {
             p.Tunnel.Tick();
@@ -327,7 +327,7 @@ public sealed class ServiceCore
                 (a.Wanted, a.Note, a.NextAttempt) = (true, "", Environment.TickCount64 + RetrySeconds * 1000);
                 WorkerRequest z = r.Request ?? throw new InvalidOperationException(T("Brak zlecenia.", "No task given."));
                 // The configuration is always our own. The window decides only which networks go through the tunnel.
-                (z.Id, z.Name, z.WireGuard, z.Vxlan) = (a.Entry.Id, a.Entry.Name, a.Entry.ConfigText, a.Entry.Vxlan);
+                (z.Id, z.Name, z.WireGuardConfigText, z.Vxlan) = (a.Entry.Id, a.Entry.Name, a.Entry.ConfigText, a.Entry.Vxlan);
                 Log(T($"[{a.Entry.Name}] Łączę na polecenie z okna…", $"[{a.Entry.Name}] Connecting on request from the window…"));
                 ConnectTunnel(a.Tunnel, z).Wait();
                 SavePaused();

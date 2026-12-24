@@ -65,7 +65,7 @@ public enum TunnelView { Disconnected, Connecting, Connected, Idle, NotRespondin
 public static class TunnelAssessment
 {
     /// <summary>WireGuard renews the handshake every 2 minutes while there is traffic. After 3 minutes a handshake no longer proves anything.</summary>
-    public const int HandshakeValidSeconds = 180;
+    public const int RecentHandshakeSeconds = 180;
 
     /// <summary>How long we wait for the first reply before saying there is none.</summary>
     private const int ReplyTimeout = 15;
@@ -77,15 +77,15 @@ public static class TunnelAssessment
     public static TunnelView Assess(TunnelPhase f, bool reconnecting, bool hasWireGuard, long? handshake, long secondsSinceStart, long? sinceSent, bool silent) => f switch
     {
         TunnelPhase.Connecting => reconnecting ? TunnelView.Hung : TunnelView.Connecting,
-        TunnelPhase.NotResponding => TunnelView.Hung,
+        TunnelPhase.WorkerUnresponsive => TunnelView.Hung,
         TunnelPhase.Disconnecting => TunnelView.Disconnecting,
         TunnelPhase.Error => TunnelView.Error,
-        TunnelPhase.Connected when !hasWireGuard => TunnelView.VxlanOnly,
-        TunnelPhase.Connected when silent => TunnelView.NotResponding,
-        TunnelPhase.Connected when handshake < HandshakeValidSeconds => TunnelView.Connected,
-        TunnelPhase.Connected when handshake == null && secondsSinceStart < ReplyTimeout => TunnelView.Connecting,
-        TunnelPhase.Connected when handshake == null => sinceSent == null ? TunnelView.Idle : TunnelView.NotResponding,
-        TunnelPhase.Connected => TunnelView.Idle,   // we are not sending anything, so it is unknown whether the server responds
+        TunnelPhase.Running when !hasWireGuard => TunnelView.VxlanOnly,
+        TunnelPhase.Running when silent => TunnelView.NotResponding,
+        TunnelPhase.Running when handshake < RecentHandshakeSeconds => TunnelView.Connected,
+        TunnelPhase.Running when handshake == null && secondsSinceStart < ReplyTimeout => TunnelView.Connecting,
+        TunnelPhase.Running when handshake == null => sinceSent == null ? TunnelView.Idle : TunnelView.NotResponding,
+        TunnelPhase.Running => TunnelView.Idle,   // we are not sending anything, so it is unknown whether the server responds
         _ => TunnelView.Disconnected,
     };
 }

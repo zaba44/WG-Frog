@@ -98,7 +98,7 @@ public class WireGuardConfigTests
         Assert.Equal("10.8.0.1", TunnelProfile.GuessVtep(k));
         var p = new TunnelProfile { Name = "dom", ConfigText = Sample(), Vxlan = new() { Vtep = "10.8.0.1" } };
         Assert.Equal(["10.8.0.1/32"], p.RoutesFor(k).Select(t => t.ToString()));
-        p.OnlyVxlan = false;
+        p.RouteOnlyVtep = false;
         Assert.Equal(2, p.RoutesFor(k).Count);
         Assert.Null(TunnelProfile.Validate("dom", Sample(), p.Vxlan));
         Assert.Contains("AllowedIPs", TunnelProfile.Validate("dom", Sample(), new() { Vtep = "10.0.0.1" }));
@@ -193,7 +193,7 @@ public class RouteCollisionTests
     public void Reading_from_Windows_sees_the_local_network()
     {
         List<OccupiedNetwork> z = RouteCollisions.Occupied();
-        Assert.Contains(z, s => s.Owner == NetworkOwner.LocalNetwork && !IpNetworks.IsDefault(s.Network));
+        Assert.Contains(z, s => s.Owner == NetworkOwner.LocalNetwork && !IpNetworks.IsDefaultRoute(s.Network));
         Assert.NotEmpty(RouteCollisions.ProtectedAddresses());
     }
 

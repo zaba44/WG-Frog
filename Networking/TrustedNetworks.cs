@@ -10,7 +10,7 @@ namespace FrogVXLAN.Networking;
 
 /// <summary>
 /// A remembered network, for example at work. It is recognized by the gateway's MAC and address together: the MAC alone may be the same in a guest network
-/// or on routers with VRRP, and every other router has the same address.
+/// or on routers with VRRP, and many routers use the same address.
 /// </summary>
 public sealed class TrustedNetwork
 {
@@ -21,11 +21,11 @@ public sealed class TrustedNetwork
     [JsonPropertyName("wifi")] public string Wifi { get; set; } = "";
 
     /// <summary>The Wi-Fi name is enough, regardless of the router.</summary>
-    [JsonPropertyName("poWifi")] public bool ByWifi { get; set; }
+    [JsonPropertyName("poWifi")] public bool MatchByWifiName { get; set; }
 
-    public bool Matches(NetworkPlace m) => Mac.Length > 0 && Mac == m.Mac && Gateway == m.Gateway || ByWifi && Wifi.Length > 0 && Wifi == m.Wifi;
+    public bool Matches(NetworkPlace m) => Mac.Length > 0 && Mac == m.Mac && Gateway == m.Gateway || MatchByWifiName && Wifi.Length > 0 && Wifi == m.Wifi;
 
-    [JsonIgnore] public string Description => $"Router {Gateway}, MAC {Mac}" + (ByWifi ? T($" albo Wi-Fi „{Wifi}”", $" or Wi-Fi “{Wifi}”") : "");
+    [JsonIgnore] public string Description => $"Router {Gateway}, MAC {Mac}" + (MatchByWifiName ? T($" albo Wi-Fi „{Wifi}”", $" or Wi-Fi “{Wifi}”") : "");
 }
 
 /// <summary>One connection of the computer to a network.</summary>
@@ -45,7 +45,7 @@ public static unsafe partial class NetworkSurroundings
         var list = new List<NetworkPlace>();
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (ni.OperationalStatus != OperationalStatus.Up || !IsPhysical(ni.NetworkInterfaceType, ni.Name, ni.Description)) continue;
+            if (ni.OperationalStatus != OperationalStatus.Up || !IsCandidateAdapter(ni.NetworkInterfaceType, ni.Name, ni.Description)) continue;
             IPAddress[] gateways = [.. ni.GetIPProperties().GatewayAddresses.Select(g => g.Address)];
             if (gateways.Length == 0) continue;
             if (ni.NetworkInterfaceType is NetworkInterfaceType.Ppp or NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2)
@@ -61,7 +61,7 @@ public static unsafe partial class NetworkSurroundings
         return list;
     }
 
-    internal static bool IsPhysical(NetworkInterfaceType type, string name, string description) =>
+    internal static bool IsCandidateAdapter(NetworkInterfaceType type, string name, string description) =>
         type is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && name != AdapterInstaller.AdapterName
         && !new[] { "WireGuard", "WireSock", "Wintun", "TAP-" }.Any(t => description.Contains(t, StringComparison.OrdinalIgnoreCase));
 

@@ -14,17 +14,17 @@ public static class ConnectPlan
     public static WorkerRequest Automatic(TunnelProfile p, string adapter, Action<string> log)
     {
         if (p.Vxlan != null && AdapterInstaller.Find() == null) throw new InvalidOperationException(T("Nie ma karty VXLAN. Załóż ją w ustawieniach.", "There is no VXLAN adapter. Create it in Settings."));
-        var z = new WorkerRequest { Name = p.Name, Id = p.Id, WireGuard = p.ConfigText, Vxlan = p.Vxlan };
+        var z = new WorkerRequest { Name = p.Name, Id = p.Id, WireGuardConfigText = p.ConfigText, Vxlan = p.Vxlan };
         if (!p.HasWireGuard) return z;
-        WireGuardConfig k = WireGuardConfig.Parse(z.WireGuard);
-        z.Dns = p.Vxlan == null || !p.OnlyVxlan;
+        WireGuardConfig k = WireGuardConfig.Parse(z.WireGuardConfigText);
+        z.ApplyDns = p.Vxlan == null || !p.RouteOnlyVtep;
         Settle(z, p, p.RoutesFor(k), [.. k.Addresses.Select(a => a.Network)], RouteCollisions.Occupied(adapter), RouteCollisions.ProtectedAddresses(), RouteCollisions.Gateways(), log);
         return z;
     }
 
     internal static void Settle(WorkerRequest z, TunnelProfile p, List<IPNetwork> routes, IPNetwork[] addresses, List<OccupiedNetwork> occupied, HashSet<IPAddress> protectedAddresses, HashSet<IPAddress> gateways, Action<string> log)
     {
-        var (collisions, accepted) = RouteCollisions.Split(RouteCollisions.FindForNew(routes, addresses, occupied), p.WholeNetworks, gateways);
+        var (collisions, accepted) = RouteCollisions.Split(RouteCollisions.FindForNew(routes, addresses, occupied), p.ApprovedOverlaps, gateways);
         foreach (RouteCollision k in accepted) log(T($"{k.Notice} Tak wybrano poprzednio.", $"{k.Notice} This is what you chose before."));
         if (collisions.Count > 0)
         {
@@ -33,7 +33,7 @@ public static class ConnectPlan
             if (selected.Count == 0 || RouteCollisions.ValidateAddresses(selected, routes, protectedAddresses, occupied) != null) throw new UnresolvedCollisionException(string.Join(" ", collisions.Select(k => k.Description)));
             log(T($"Używam adresów wybranych poprzednio: {string.Join(", ", selected)}.", $"Using the addresses chosen before: {string.Join(", ", selected)}."));
             routes = RouteCollisions.Narrow(routes, colliding, selected);
-            z.AddressesAsHosts = addresses.Any(a => colliding.Any(s => s.ContainsNetwork(a)));
+            z.UseHostPrefixes = addresses.Any(a => colliding.Any(s => s.ContainsNetwork(a)));
         }
         z.Routes = [.. routes.Select(s => s.ToString())];
     }

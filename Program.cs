@@ -24,7 +24,7 @@ internal static partial class Program
         if (args is [TunnelWorker.Argument]) return TunnelWorker.Run();
         if (args is [WindowsStartup.TestArgument])
         {
-            WireGuardNt.RunningVersion();   // loads the driver library, so it checks that all files are there
+            WireGuardNt.RunningVersion();   // verifies that the WireGuard library loads
             return 0;
         }
         if (args is [WindowsService.Argument])
@@ -37,12 +37,12 @@ internal static partial class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
         _exe = GenuineFiles.LockFile(Environment.ProcessPath!);
-        if (ServiceInstaller.IsThisProcess)
+        if (ServiceInstaller.IsRunningFromServiceCopy)
         {
             QuestionDialog.ShowWarning(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
             return 0;
         }
-        if (WindowsStartup.IsThisProcess && !SetUserData(args)) return 0;
+        if (WindowsStartup.IsRunningFromStartupCopy && !SetUserData(args)) return 0;
         TrayIcon.AllowTaskbarMessage();
         Language.SetLanguage(AppLanguage.FollowWindows);   // the settings are not loaded yet, and a question may already appear here
         bool withWindows = args.Contains(WindowsStartup.Argument);
@@ -85,7 +85,7 @@ internal static partial class Program
 
     /// <summary>The version of the running protected copy when it is older than this file.</summary>
     private static Version? OlderCopy() =>
-        !WindowsStartup.IsThisProcess && ServiceInstaller.FileVersion(WindowsStartup.FilePath) is var its && its < ServiceInstaller.FileVersion(Environment.ProcessPath!) && ProcessKiller.FindProcesses(WindowsStartup.FilePath).Count > 0 ? its : null;
+        !WindowsStartup.IsRunningFromStartupCopy && ServiceInstaller.FileVersion(WindowsStartup.FilePath) is var its && its < ServiceInstaller.FileVersion(Environment.ProcessPath!) && ProcessKiller.FindProcesses(WindowsStartup.FilePath).Count > 0 ? its : null;
 
     public static void WatchCalls(Form window, Action show)
     {
@@ -147,7 +147,7 @@ internal static partial class Program
             try
             {
                 string file = Path.Combine(folder, "WG-Frog-blad.txt");
-                if (folder == UserData.Folder) UserData.AsUser(() => File.AppendAllText(file, text + "\r\n")); else File.AppendAllText(file, text + "\r\n");
+                if (folder == UserData.Folder) UserData.RunWithDataAccess(() => File.AppendAllText(file, text + "\r\n")); else File.AppendAllText(file, text + "\r\n");
                 savedPath = file;
                 break;
             }

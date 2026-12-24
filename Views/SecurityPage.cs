@@ -76,7 +76,7 @@ internal sealed class SecurityPage : Page
             new TextLabel(T("Blokuj ponownie po", "Lock again after"), 15, 2),
             new RowLayout(M("1 min", 1), M("5 min", 5), M("15 min", 15), M("60 min", 60), M(T("nigdy", "never"), 0)) { Gap = 18 },
             O(T("Liczy się czas bez klawiatury i myszy w oknie WG-Frog. Połączone tunele działają dalej.", "This counts time without keyboard or mouse in the WG-Frog window. Connected tunnels keep working.")),
-            new StackLayout(P(T("schowaniu okna do ikony przy zegarze", "hiding the window to the tray"), z.LockWhenHidden, x => z.LockWhenHidden = x), P(T("zablokowaniu albo uśpieniu Windows", "locking Windows or going to sleep"), z.LockWithWindows, x => z.LockWithWindows = x)) { Gap = 8 },
+            new StackLayout(P(T("schowaniu okna do ikony przy zegarze", "hiding the window to the tray"), z.LockWhenHidden, x => z.LockWhenHidden = x), P(T("zablokowaniu albo uśpieniu Windows", "locking Windows or going to sleep"), z.LockOnSessionLock, x => z.LockOnSessionLock = x)) { Gap = 8 },
             new TextLabel(T("Szyfrowanie samym hasłem", "Encryption with the password only"), 15, 2), atStart,
             O(T("Samo konto Windows nie wystarczy wtedy do odczytania kluczy. Tunele z „Łącz przy starcie” zaczekają, aż podasz hasło. Przy BitLockerze i dobrym haśle do Windows zwykle nie jest to potrzebne.", "Your Windows account alone will then not be enough to read the keys. Tunnels with “Connect at startup” wait until you enter the password. With BitLocker and a good Windows password this is usually not needed.")));
     }

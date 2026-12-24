@@ -9,7 +9,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>WG-Frog</AssemblyName>
-    <!-- The visible name is WG-Frog. The internal names (namespace, VXLAN adapter, GUID seed) stay, because existing adapters depend on them. -->
+    <!-- The visible name is WG-Frog. The adapter name and the GUID seed must stay, because existing adapters depend on them. -->
     <RootNamespace>FrogVXLAN</RootNamespace>
     <NeutralLanguage>pl-PL</NeutralLanguage>
     <SatelliteResourceLanguages>pl-PL</SatelliteResourceLanguages>

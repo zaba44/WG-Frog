@@ -5,7 +5,7 @@ namespace FrogVXLAN;
 
 public enum AppLanguage { FollowWindows, Polish, English }
 
-/// <summary>Every text has both versions where it is used, so changing one immediately shows the other.</summary>
+/// <summary>Every text has both versions where it is used, which makes it hard to change one and forget the other.</summary>
 public static class Language
 {
     /// <summary>The window sets it from the settings. The service and the tunnel processes get it with a command.</summary>

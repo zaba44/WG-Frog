@@ -52,7 +52,7 @@ public sealed class WireGuardTunnel : IDisposable
 
     /// <param name="routes">Networks routed into the tunnel. May be narrower than AllowedIPs when another tunnel occupies some of them.</param>
     /// <param name="addressesAsHosts">Tunnel addresses without their own subnet, because it collides with another one.</param>
-    public WireGuardTunnel(string name, Guid profile, WireGuardConfig cfg, IReadOnlyCollection<IPNetwork> routes, bool addressesAsHosts, bool dns, Action<string> log)
+    public WireGuardTunnel(string name, Guid profile, WireGuardConfig cfg, IReadOnlyCollection<IPNetwork> routes, bool useHostPrefixes, bool dns, Action<string> log)
     {
         _cfg = cfg;
         _log = log;
@@ -77,7 +77,7 @@ public sealed class WireGuardTunnel : IDisposable
             WindowsNetwork.ApplyWireGuard(index, AddressFamily.InterNetwork, Mtu, default4);
             WindowsNetwork.ApplyWireGuard(index, AddressFamily.InterNetworkV6, Math.Max(1280, Mtu), default6);
             foreach (TunnelAddress a in cfg.Addresses)
-                RouteTable.AddAddress(_adapter.Luid, a.Address, addressesAsHosts ? IpNetworks.PrefixLength(a.Address) : a.PrefixLength);
+                RouteTable.AddAddress(_adapter.Luid, a.Address, useHostPrefixes ? IpNetworks.HostPrefixLength(a.Address) : a.PrefixLength);
             foreach (IPNetwork t in routes) RouteTable.Add(_adapter.Luid, t);
 
             // A DNS server from a network that does not go through the tunnel would only slow down all queries.
@@ -122,11 +122,11 @@ public sealed class WireGuardTunnel : IDisposable
         _wokenPeers.RemoveAll(w =>
         {
             string key = Convert.ToBase64String(w.PublicKey);
-            if (state.Find(s => s.Key == key)?.Handshake == null || _liveness.SilentFor(key) != null) return false;
+            if (state.Find(s => s.Key == key)?.LastHandshakeUtc == null || _liveness.SilentSeconds(key) != null) return false;
             return Keepalive(w, 0);   // as in the configuration
         });
         // A server that went silent is woken the same way as while connecting. Otherwise its return would show only once something sends data again.
-        foreach (Peer w in _cfg.Peers.Where(w => w.Keepalive == 0 && w.Host.Length > 0 && !_wokenPeers.Contains(w) && _liveness.SilentFor(Convert.ToBase64String(w.PublicKey)) != null))
+        foreach (Peer w in _cfg.Peers.Where(w => w.Keepalive == 0 && w.Host.Length > 0 && !_wokenPeers.Contains(w) && _liveness.SilentSeconds(Convert.ToBase64String(w.PublicKey)) != null))
         {
             if (Keepalive(w, WireGuardNt.WakeKeepalive)) _wokenPeers.Add(w);
         }
@@ -142,12 +142,12 @@ public sealed class WireGuardTunnel : IDisposable
     }
 
     /// <summary>The server that has not replied for the longest time. A peer without an Endpoint connects when it wants to, so its silence is not an error.</summary>
-    /// <returns>OthersReply = the other servers do reply.</returns>
-    public (string Server, long Seconds, bool OthersReply)? FindSilentPeer(List<PeerStatus> state)
+    /// <returns>AnotherPeerReplies = at least one other peer has a recent handshake and is not silent.</returns>
+    public (string Server, long Seconds, bool AnotherPeerReplies)? FindSilentPeer(List<PeerStatus> state)
     {
-        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentFor(x.Key))).ToList();
+        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentSeconds(x.Key))).ToList();
         if (w.Where(x => x.SilentFor != null).OrderByDescending(x => x.SilentFor).FirstOrDefault() is not { SilentFor: { } seconds } worst) return null;
-        bool others = state.Any(s => s.Handshake is { } u && DateTime.UtcNow - u < TimeSpan.FromSeconds(180) && _liveness.SilentFor(s.Key) == null);
+        bool others = state.Any(s => s.LastHandshakeUtc is { } u && DateTime.UtcNow - u < TimeSpan.FromSeconds(180) && _liveness.SilentSeconds(s.Key) == null);
         return (worst.Peer.Host.Contains(':') ? $"[{worst.Peer.Host}]:{worst.Peer.Port}" : $"{worst.Peer.Host}:{worst.Peer.Port}", seconds, others);
     }
 
@@ -166,7 +166,7 @@ public sealed class WireGuardTunnel : IDisposable
         {
             Peer w = _cfg.Peers[i];
             if (w.Host.Length == 0 || IPAddress.TryParse(w.Host, out _)) continue;
-            DateTime? u = state.FirstOrDefault(s => s.Key == Convert.ToBase64String(w.PublicKey))?.Handshake;
+            DateTime? u = state.FirstOrDefault(s => s.Key == Convert.ToBase64String(w.PublicKey))?.LastHandshakeUtc;
             if (u == null || DateTime.UtcNow - u > TimeSpan.FromSeconds(150)) suspects.Add(i);
         }
         if (suspects.Count == 0 || Interlocked.Exchange(ref _resolving, 1) == 1) return;

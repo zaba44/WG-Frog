@@ -8,7 +8,7 @@ using FrogVXLAN.Networking;
 
 namespace FrogVXLAN.WireGuard;
 
-public sealed record PeerStatus(string Key, long Sent, long Received, DateTime? Handshake, IPEndPoint? Endpoint, List<IPNetwork> AllowedIPs, int Keepalive);
+public sealed record PeerStatus(string Key, long Sent, long Received, DateTime? LastHandshakeUtc, IPEndPoint? Endpoint, List<IPNetwork> AllowedIPs, int Keepalive);
 
 /// <summary>
 /// A thin wrapper around wireguard.dll (documented API only). It does not open adapters of other programs and does not touch
@@ -24,7 +24,7 @@ public sealed unsafe class WireGuardNt : IDisposable
 
     /// <summary>
     /// WireGuard starts a handshake only when it has something to send, so a tunnel without PersistentKeepalive would stay silent and nobody would know whether it works.
-    /// Until the first handshake it therefore sends empty packets every this many seconds (the first one at once); then WireGuardTunnel turns that off.
+    /// Peers with an endpoint and without their own keepalive therefore get this temporary interval, in seconds, until the first handshake.
     /// </summary>
     public const int WakeKeepalive = 25;
 

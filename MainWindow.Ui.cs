@@ -217,7 +217,7 @@ partial class MainWindow : IMainWindow, SettingsPage.ISettingsHost
 
     private void RefreshState()
     {
-        foreach (TunnelProcess t in _tunnels) if (t.Phase != TunnelPhase.Connected) t.CollisionText = t.OverlapText = "";
+        foreach (TunnelProcess t in _tunnels) if (t.Phase != TunnelPhase.Running) t.CollisionText = t.OverlapText = "";
         if (Visible)
         {
             if (!IsLocked) _page?.RefreshState();
@@ -262,7 +262,7 @@ partial class MainWindow : IMainWindow, SettingsPage.ISettingsHost
         if (AllowChanges() && (!connect || AllowAutostart(t.Profile.Id)))
         {
             t.Profile.ConnectAtStart = connect;
-            if (!connect) _retried.Remove(t);
+            if (!connect) _pendingRetries.Remove(t);
             else t.Rule.MarkManual();   // the check box says what happens at start, not now
             t.TrustedNow = "";
             Save();

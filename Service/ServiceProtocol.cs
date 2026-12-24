@@ -14,17 +14,17 @@ public sealed class ServiceEntry
     [JsonPropertyName("Nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("Tekst")] public string ConfigText { get; set; } = "";
     [JsonPropertyName("Vxlan")] public VxlanSettings? Vxlan { get; set; }
-    [JsonPropertyName("TylkoVxlan")] public bool OnlyVxlan { get; set; } = true;
+    [JsonPropertyName("TylkoVxlan")] public bool RouteOnlyVtep { get; set; } = true;
     [JsonPropertyName("OstatnieAdresy")] public List<string> LastAddresses { get; set; } = [];
-    [JsonPropertyName("CalaSiec")] public List<string> WholeNetworks { get; set; } = [];
+    [JsonPropertyName("CalaSiec")] public List<string> ApprovedOverlaps { get; set; } = [];
 
     /// <summary>The tunnel is supposed to be disconnected in these.</summary>
     [JsonPropertyName("Sieci")] public List<TrustedNetwork> Networks { get; set; } = [];
 
-    public static ServiceEntry From(TunnelProfile p, List<TrustedNetwork> networks) => new() { Networks = networks, Id = p.Id, Name = p.Name, ConfigText = p.ConfigText, Vxlan = p.Vxlan, OnlyVxlan = p.OnlyVxlan, LastAddresses = p.LastAddresses, WholeNetworks = p.WholeNetworks };
+    public static ServiceEntry From(TunnelProfile p, List<TrustedNetwork> networks) => new() { Networks = networks, Id = p.Id, Name = p.Name, ConfigText = p.ConfigText, Vxlan = p.Vxlan, RouteOnlyVtep = p.RouteOnlyVtep, LastAddresses = p.LastAddresses, ApprovedOverlaps = p.ApprovedOverlaps };
 
     /// <summary>The profile in the service's memory. Its configuration is protected by the system account, the one the service runs on.</summary>
-    public TunnelProfile ToProfile() => new() { Id = Id, Name = Name, ConfigText = ConfigText, Vxlan = Vxlan, OnlyVxlan = OnlyVxlan, LastAddresses = LastAddresses, WholeNetworks = WholeNetworks };
+    public TunnelProfile ToProfile() => new() { Id = Id, Name = Name, ConfigText = ConfigText, Vxlan = Vxlan, RouteOnlyVtep = RouteOnlyVtep, LastAddresses = LastAddresses, ApprovedOverlaps = ApprovedOverlaps };
 
     /// <summary>Lets the window see whether the service has the current version of the tunnel.</summary>
     public string ComputeHash() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this, ServiceJson.Default.ServiceEntry)));

@@ -19,15 +19,15 @@ public class LookTests
     [InlineData(TunnelPhase.Disconnected, false, null, 0, null, false, TunnelView.Disconnected)]
     [InlineData(TunnelPhase.Connecting, false, null, 0, null, false, TunnelView.Connecting)]
     [InlineData(TunnelPhase.Connecting, true, null, 0, null, false, TunnelView.Hung)]
-    [InlineData(TunnelPhase.NotResponding, false, 5L, 99, 1L, false, TunnelView.Hung)]
-    [InlineData(TunnelPhase.Connected, false, null, 3, 1L, false, TunnelView.Connecting)]   // still waiting for the first reply
-    [InlineData(TunnelPhase.Connected, false, null, 20, 1L, false, TunnelView.NotResponding)]
-    [InlineData(TunnelPhase.Connected, false, null, 900, 500L, false, TunnelView.NotResponding)]   // WireGuard stopped trying, but there was never a reply
-    [InlineData(TunnelPhase.Connected, false, null, 20, null, false, TunnelView.Idle)]   // nothing went out, so nobody was supposed to reply
-    [InlineData(TunnelPhase.Connected, false, 179L, 900, 1L, false, TunnelView.Connected)]
-    [InlineData(TunnelPhase.Connected, false, 40L, 900, 1L, true, TunnelView.NotResponding)]   // the handshake is fresh, but the server is already silent
-    [InlineData(TunnelPhase.Connected, false, 600L, 900, 400L, true, TunnelView.NotResponding)]   // silence alone does not clear the alarm
-    [InlineData(TunnelPhase.Connected, false, 600L, 900, 400L, false, TunnelView.Idle)]
+    [InlineData(TunnelPhase.WorkerUnresponsive, false, 5L, 99, 1L, false, TunnelView.Hung)]
+    [InlineData(TunnelPhase.Running, false, null, 3, 1L, false, TunnelView.Connecting)]   // still waiting for the first reply
+    [InlineData(TunnelPhase.Running, false, null, 20, 1L, false, TunnelView.NotResponding)]
+    [InlineData(TunnelPhase.Running, false, null, 900, 500L, false, TunnelView.NotResponding)]   // WireGuard stopped trying, but there was never a reply
+    [InlineData(TunnelPhase.Running, false, null, 20, null, false, TunnelView.Idle)]   // nothing went out, so nobody was supposed to reply
+    [InlineData(TunnelPhase.Running, false, 179L, 900, 1L, false, TunnelView.Connected)]
+    [InlineData(TunnelPhase.Running, false, 40L, 900, 1L, true, TunnelView.NotResponding)]   // the handshake is fresh, but the server is already silent
+    [InlineData(TunnelPhase.Running, false, 600L, 900, 400L, true, TunnelView.NotResponding)]   // silence alone does not clear the alarm
+    [InlineData(TunnelPhase.Running, false, 600L, 900, 400L, false, TunnelView.Idle)]
     public void Assesses_state(TunnelPhase f, bool reconnecting, long? handshake, long sinceStart, long? sinceSent, bool silent, TunnelView result) =>
         Assert.Equal(result, TunnelAssessment.Assess(f, reconnecting, true, handshake, sinceStart, sinceSent, silent));
 
@@ -84,7 +84,7 @@ public class LookTests
         var t = new TunnelProcess(p, _ => { });
         var random = new Random(lineNo);
         long now = Environment.TickCount64 - 70_000, o = received / 2, w = sent / 2;
-        for (int i = 0; i < 62 && phase == TunnelPhase.Connected; i++, now += 1000)
+        for (int i = 0; i < 62 && phase == TunnelPhase.Running; i++, now += 1000)
         {
             if (handshake is < 180) (o, w) = (o + (long)(600_000 * (1 + Math.Sin(i * 0.3)) + random.Next(300_000)), w + random.Next(150_000, 400_000));
             else if (handshake == null) w += 148;
@@ -92,8 +92,8 @@ public class LookTests
         }
         t.Phase = phase;
         t.SetSince(DateTime.Now.AddMinutes(-37 * lineNo));
-        if (phase is TunnelPhase.Connected or TunnelPhase.NotResponding)
-            t.State = new TunnelStatus { Handshake = handshake, Received = received, Sent = sent, Mtu = 1420, VxlanMtu = vxlan ? 1370 : 0, PublicKey = key, Vxlan = vxlan ? "Działa" : null, VxlanWorks = vxlan && handshake < 180, VxlanAddress = vxlan ? "10.82.0.12/24" : "", VxlanCounters = "wysłane 820, odebrane 615" };
+        if (phase is TunnelPhase.Running or TunnelPhase.WorkerUnresponsive)
+            t.State = new TunnelStatus { SecondsSinceHandshake = handshake, Received = received, Sent = sent, Mtu = 1420, VxlanMtu = vxlan ? 1370 : 0, PublicKey = key, VxlanText = vxlan ? "Działa" : null, VxlanWorks = vxlan && handshake < 180, VxlanAddress = vxlan ? "10.82.0.12/24" : "", VxlanCounters = "wysłane 820, odebrane 615" };
         return t;
     }
 
@@ -105,7 +105,7 @@ public class LookTests
         {
             try
             {
-                TunnelProcess[] t = [MakeTunnel("Biuro", 1, true, TunnelPhase.Connected, 18, 882_900_992, 132_120_576)];
+                TunnelProcess[] t = [MakeTunnel("Biuro", 1, true, TunnelPhase.Running, 18, 882_900_992, 132_120_576)];
                 using var window = new MainWindow(t, AppTheme.Light) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
                 window.Show();
                 ((IMainWindow)window).DetailsExpanded = true;
@@ -150,7 +150,7 @@ public class LookTests
     private static void LongList(string? folder, AppTheme theme, float scale)
     {
         List<TunnelProcess> t = [.. Enumerable.Range(1, 48).Select(i => MakeTunnel($"KLIENT_{49 - i:00}", i, false, TunnelPhase.Disconnected, null, 0, 0)),
-            MakeTunnel("ZAKLAD_SERWIS_BARDZO_DLUGA_NAZWA", 50, false, TunnelPhase.Connected, 18, 882_900_992, 132_120_576), MakeTunnel("Magazyn", 51, false, TunnelPhase.Connected, null, 0, 9_000), MakeTunnel("Biuro", 52, false, TunnelPhase.Connected, 600, 5_000, 9_000)];
+            MakeTunnel("ZAKLAD_SERWIS_BARDZO_DLUGA_NAZWA", 50, false, TunnelPhase.Running, 18, 882_900_992, 132_120_576), MakeTunnel("Magazyn", 51, false, TunnelPhase.Running, null, 0, 9_000), MakeTunnel("Biuro", 52, false, TunnelPhase.Running, 600, 5_000, 9_000)];
         t[10].Profile.IsFavorite = t[48].Profile.IsFavorite = true;
         t[11].Profile.ConnectAtStart = true;
         using var window = new MainWindow(t, theme) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
@@ -214,10 +214,10 @@ public class LookTests
     {
         TunnelProcess[] t =
         [
-            MakeTunnel(T("Biuro", "Office"), 1, true, TunnelPhase.Connected, 18, 882_900_992, 132_120_576, true), MakeTunnel(T("Magazyn", "Warehouse"), 2, false, TunnelPhase.Connected, 95, 216_006_656, 38_797_312, true),
-            MakeTunnel(T("Pracownia bardzo długa nazwa", "Workshop with a very long name"), 3, false, TunnelPhase.Connected, null, 0, 9_000), MakeTunnel(T("Sklep", "Shop"), 4, false, TunnelPhase.Connected, 900, 12_582_912, 6_291_456),
-            MakeTunnel(T("Serwis", "Service"), 5, false, TunnelPhase.Disconnected, null, 0, 0), MakeTunnel(T("Oddział", "Branch"), 6, false, TunnelPhase.Connected, 40, 38_797_312, 8_388_608),
-            MakeTunnel(T("Klient", "Client"), 7, true, TunnelPhase.NotResponding, 40, 38_797_312, 8_388_608), MakeTunnel(T("Hala", "Hall"), 8, false, TunnelPhase.Error, null, 0, 0), MakeTunnel("Start", 9, true, TunnelPhase.Connecting, null, 0, 0),
+            MakeTunnel(T("Biuro", "Office"), 1, true, TunnelPhase.Running, 18, 882_900_992, 132_120_576, true), MakeTunnel(T("Magazyn", "Warehouse"), 2, false, TunnelPhase.Running, 95, 216_006_656, 38_797_312, true),
+            MakeTunnel(T("Pracownia bardzo długa nazwa", "Workshop with a very long name"), 3, false, TunnelPhase.Running, null, 0, 9_000), MakeTunnel(T("Sklep", "Shop"), 4, false, TunnelPhase.Running, 900, 12_582_912, 6_291_456),
+            MakeTunnel(T("Serwis", "Service"), 5, false, TunnelPhase.Disconnected, null, 0, 0), MakeTunnel(T("Oddział", "Branch"), 6, false, TunnelPhase.Running, 40, 38_797_312, 8_388_608),
+            MakeTunnel(T("Klient", "Client"), 7, true, TunnelPhase.WorkerUnresponsive, 40, 38_797_312, 8_388_608), MakeTunnel(T("Hala", "Hall"), 8, false, TunnelPhase.Error, null, 0, 0), MakeTunnel("Start", 9, true, TunnelPhase.Connecting, null, 0, 0),
         ];
         t[7].Error = T("Nie udało się znaleźć adresu serwera hala.example.com. Sprawdź internet i DNS.", "Could not find the address of the server hall.example.com. Check the internet connection and DNS.");
         t[5].CollisionText = T("10.6.0.0/24: tę samą sieć ma już tunel „Magazyn”. Nie wiadomo, którędy poszedłby ruch.", "10.6.0.0/24: the tunnel “Warehouse” already has the same network. It is unclear which way the traffic would go.");
@@ -278,8 +278,8 @@ public class LookTests
         Assert.True(ShowPage().HasChanges);
         Capture("sieci-tunel");
         ClickOn(T("Zapisz", "Save"));
-        Assert.Single(t[4].Profile.NotInNetworks);
-        Assert.False(t[4].Profile.FollowsNetworks);   // without "Connect at startup" nothing happens on its own
+        Assert.Single(t[4].Profile.DisconnectInNetworks);
+        Assert.False(t[4].Profile.UsesTrustedNetworks);   // without "Connect at startup" nothing happens on its own
         t[4].Profile.ConnectAtStart = true;
         (t[4].TrustedNow, w.SelectedTunnel) = (T("Firma", "Work"), t[4]);
         Assert.Equal(T("Zaufana sieć", "Trusted network"), StateTexts.Describe(t[4]).Text);

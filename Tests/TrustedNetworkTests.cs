@@ -23,19 +23,19 @@ public sealed class TrustedNetworkTests : IDisposable
         Assert.False(Office.Matches(AtHotel));   // same address, different router
         Assert.False(Office.Matches(AtOffice with { Gateway = "192.168.50.1" }));   // same router, guest network
         Assert.False(Office.Matches(AtHotel with { Wifi = "BIURO" }));   // name only with consent
-        var byWifi = new TrustedNetwork { Mac = Office.Mac, Gateway = Office.Gateway, Wifi = "BIURO", ByWifi = true };
+        var byWifi = new TrustedNetwork { Mac = Office.Mac, Gateway = Office.Gateway, Wifi = "BIURO", MatchByWifiName = true };
         Assert.True(byWifi.Matches(AtHotel with { Wifi = "BIURO" }));
-        Assert.False(new TrustedNetwork { ByWifi = true }.Matches(new NetworkPlace("x", "", "", "")));   // empty against empty
+        Assert.False(new TrustedNetwork { MatchByWifiName = true }.Matches(new NetworkPlace("x", "", "", "")));   // empty against empty
     }
 
     [Fact]
     public void Tunnel_adapters_do_not_count()
     {
-        Assert.True(NetworkSurroundings.IsPhysical(NetworkInterfaceType.Ethernet, "Ethernet", "Intel(R) Ethernet"));
-        Assert.True(NetworkSurroundings.IsPhysical(NetworkInterfaceType.Wireless80211, "Wi-Fi", "Intel(R) Wi-Fi 6"));
-        Assert.False(NetworkSurroundings.IsPhysical(NetworkInterfaceType.Ethernet, "FrogVXLAN", "TAP-Windows Adapter V9"));
-        Assert.False(NetworkSurroundings.IsPhysical(NetworkInterfaceType.Ethernet, AdapterInstaller.AdapterName, "cokolwiek"));
-        Assert.False(NetworkSurroundings.IsPhysical((NetworkInterfaceType)53, "Frog-dom", "WireGuard Tunnel"));
+        Assert.True(NetworkSurroundings.IsCandidateAdapter(NetworkInterfaceType.Ethernet, "Ethernet", "Intel(R) Ethernet"));
+        Assert.True(NetworkSurroundings.IsCandidateAdapter(NetworkInterfaceType.Wireless80211, "Wi-Fi", "Intel(R) Wi-Fi 6"));
+        Assert.False(NetworkSurroundings.IsCandidateAdapter(NetworkInterfaceType.Ethernet, "FrogVXLAN", "TAP-Windows Adapter V9"));
+        Assert.False(NetworkSurroundings.IsCandidateAdapter(NetworkInterfaceType.Ethernet, AdapterInstaller.AdapterName, "cokolwiek"));
+        Assert.False(NetworkSurroundings.IsCandidateAdapter((NetworkInterfaceType)53, "Frog-dom", "WireGuard Tunnel"));
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class TrustedNetworkTests : IDisposable
     private ServiceCore CreateCore(List<string> connected) => new(_folder)
     {
         MakePlan = (p, _, _) => new WorkerRequest { Name = p.Name },
-        ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); t.Phase = TunnelPhase.Connected; return Task.CompletedTask; },
+        ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); t.Phase = TunnelPhase.Running; return Task.CompletedTask; },
     };
 
     [Fact]
@@ -129,23 +129,23 @@ public sealed class TrustedNetworkTests : IDisposable
             for (int i = 0; i < 3; i++) { p.Tick(); await Task.Delay(40); }   // and it should stay that way
             Assert.Equal((connections, phase, true), (connected.Count, CurrentPhase(), exists));
         }
-        TunnelPhase CurrentPhase() => p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single().Phase is var f && f == TunnelPhase.NotResponding ? TunnelPhase.Connected : f;   // a fake tunnel sends no reports
+        TunnelPhase CurrentPhase() => p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single().Phase is var f && f == TunnelPhase.WorkerUnresponsive ? TunnelPhase.Running : f;   // a fake tunnel sends no reports
         ServiceCommand Action(string what) => new() { Action = what, Id = Entry().Id, Request = new WorkerRequest() };
 
         p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = Entry(Office), Force = true });
         p.Tick(); Thread.Sleep(50);
         Assert.Empty(connected);   // it is not known yet where we are
         await SwitchTo(AtOffice, 0, TunnelPhase.Disconnected);
-        await SwitchTo(AtHotel, 1, TunnelPhase.Connected);
-        await SwitchTo(null, 1, TunnelPhase.Connected);   // no network changes nothing
+        await SwitchTo(AtHotel, 1, TunnelPhase.Running);
+        await SwitchTo(null, 1, TunnelPhase.Running);   // no network changes nothing
         await SwitchTo(AtOffice, 1, TunnelPhase.Disconnected);
 
         p.Execute(Action(ServiceCommand.Connect));   // manually at the office
-        await SwitchTo(AtOffice, 2, TunnelPhase.Connected);
-        await SwitchTo(AtHotel, 2, TunnelPhase.Connected);
+        await SwitchTo(AtOffice, 2, TunnelPhase.Running);
+        await SwitchTo(AtHotel, 2, TunnelPhase.Running);
         await SwitchTo(AtOffice, 2, TunnelPhase.Disconnected);   // after returning, the rule is in charge again
 
-        await SwitchTo(AtHotel, 3, TunnelPhase.Connected);
+        await SwitchTo(AtHotel, 3, TunnelPhase.Running);
         p.Execute(Action(ServiceCommand.Disconnect));   // manually outside the office
         p.OnNetworkChanged();
         await Task.Delay(2100);
@@ -157,7 +157,7 @@ public sealed class TrustedNetworkTests : IDisposable
         p = n;
         await SwitchTo(AtHotel, 3, TunnelPhase.Disconnected);
         await SwitchTo(AtOffice, 3, TunnelPhase.Disconnected);
-        await SwitchTo(AtHotel, 4, TunnelPhase.Connected);
+        await SwitchTo(AtHotel, 4, TunnelPhase.Running);
     }
 
     [Fact]
@@ -198,9 +198,9 @@ public sealed class TrustedNetworkTests : IDisposable
     [Fact]
     public void Saved_state_and_hash_remember_networks()
     {
-        var m = new TunnelStore { TrustedNetworks = [Office], Tunnels = [new TunnelProfile { Name = "a", NotInNetworks = [Office.Id, Guid.NewGuid()], ConnectAtStart = true }] };
+        var m = new TunnelStore { TrustedNetworks = [Office], Tunnels = [new TunnelProfile { Name = "a", DisconnectInNetworks = [Office.Id, Guid.NewGuid()], ConnectAtStart = true }] };
         TunnelStore n = JsonSerializer.Deserialize<TunnelStore>(JsonSerializer.Serialize(m))!;
-        Assert.True(n.Tunnels[0].FollowsNetworks);
+        Assert.True(n.Tunnels[0].UsesTrustedNetworks);
         Assert.Equal("Firma", n.NetworksFor(n.Tunnels[0]).Single().Name);   // an unknown network simply drops out
         Assert.Equal(Entry(Office).ComputeHash(), Entry(Office).ComputeHash());
         Assert.NotEqual(Entry(Office).ComputeHash(), Entry().ComputeHash());

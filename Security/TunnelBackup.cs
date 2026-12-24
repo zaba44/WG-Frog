@@ -16,13 +16,13 @@ public sealed class BackupEntry
     [JsonPropertyName("nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("tekst")] public string ConfigText { get; set; } = "";
     [JsonPropertyName("vxlan")] public VxlanSettings? Vxlan { get; set; }
-    [JsonPropertyName("tylkoVxlan")] public bool OnlyVxlan { get; set; } = true;
+    [JsonPropertyName("tylkoVxlan")] public bool RouteOnlyVtep { get; set; } = true;
     [JsonPropertyName("most")] public string Bridge { get; set; } = "";
     [JsonPropertyName("interfejsWg")] public string WireGuardInterface { get; set; } = "";
     [JsonPropertyName("laczPrzyStarcie")] public bool ConnectAtStart { get; set; }
     [JsonPropertyName("ulubiony")] public bool IsFavorite { get; set; }
     [JsonPropertyName("ostatnieAdresy")] public List<string> LastAddresses { get; set; } = [];
-    [JsonPropertyName("calaSiec")] public List<string> WholeNetworks { get; set; } = [];
+    [JsonPropertyName("calaSiec")] public List<string> ApprovedOverlaps { get; set; } = [];
     [JsonPropertyName("zaufaneSieci")] public List<TrustedNetwork> TrustedNetworks { get; set; } = [];
 }
 
@@ -41,13 +41,13 @@ public sealed class TunnelBackup
 
     public static void Save(string file, IEnumerable<TunnelProfile> tunnels, string password, int iterations = Cipher.Iterations, IReadOnlyCollection<TrustedNetwork>? networks = null)
     {
-        List<BackupEntry> entries = [.. tunnels.Select(p => new BackupEntry { Name = p.Name, ConfigText = p.ConfigText, Vxlan = p.Vxlan, OnlyVxlan = p.OnlyVxlan, Bridge = p.Bridge, WireGuardInterface = p.WireGuardInterface,
-            ConnectAtStart = p.ConnectAtStart, IsFavorite = p.IsFavorite, LastAddresses = p.LastAddresses, WholeNetworks = p.WholeNetworks,
-            TrustedNetworks = [.. (networks ?? []).Where(s => p.NotInNetworks.Contains(s.Id))] })];
+        List<BackupEntry> entries = [.. tunnels.Select(p => new BackupEntry { Name = p.Name, ConfigText = p.ConfigText, Vxlan = p.Vxlan, RouteOnlyVtep = p.RouteOnlyVtep, Bridge = p.Bridge, WireGuardInterface = p.WireGuardInterface,
+            ConnectAtStart = p.ConnectAtStart, IsFavorite = p.IsFavorite, LastAddresses = p.LastAddresses, ApprovedOverlaps = p.ApprovedOverlaps,
+            TrustedNetworks = [.. (networks ?? []).Where(s => p.DisconnectInNetworks.Contains(s.Id))] })];
         byte[] salt = RandomNumberGenerator.GetBytes(Cipher.SaltLength);
         var k = new TunnelBackup { Kind = Format, Version = 1, Salt = salt, Iterations = iterations, Data = Cipher.Encrypt(Cipher.KeyFromPassword(password, salt, iterations), JsonSerializer.SerializeToUtf8Bytes(entries, Json.Default.ListBackupEntry), Label) };
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(k, Json.Default.TunnelBackup);
-        Security.UserData.AsUser(() => FileSaver.Save(file, data));
+        Security.UserData.RunWithDataAccess(() => FileSaver.Save(file, data));
     }
 
     /// <summary>InvalidDataException when this is not a WG-Frog backup.</summary>
@@ -79,13 +79,13 @@ public sealed class TunnelBackup
         using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
             foreach (TunnelProfile p in tunnels)
             {
-                string name = TunnelImport.FreeName(ToFileName(p.Name), occupied);
+                string name = TunnelImport.GetUniqueName(ToFileName(p.Name), occupied);
                 occupied.Add(name);
                 using Stream s = zip.CreateEntry(name + ".conf").Open();
                 s.Write(Conf(p));
             }
         byte[] data = memory.ToArray();
-        Security.UserData.AsUser(() => FileSaver.Save(file, data));
+        Security.UserData.RunWithDataAccess(() => FileSaver.Save(file, data));
     }
 
     public static byte[] Conf(TunnelProfile p) => new UTF8Encoding(false).GetBytes(p.ConfigText.TrimEnd().ReplaceLineEndings("\r\n") + "\r\n");

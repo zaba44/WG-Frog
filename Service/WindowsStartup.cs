@@ -34,18 +34,18 @@ public static class WindowsStartup
     private static string UnpackedFolder => Path.Combine(Folder, "biblioteki");
 
     /// <summary>Whether this process is the protected copy.</summary>
-    public static bool IsThisProcess => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsRunningFromStartupCopy => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
 
     private static readonly Lock SyncRoot = new();
 
     /// <param name="DataFolder">Null = a task from version 0.8.2 or older, which starts the program directly from the user's folder.</param>
-    internal sealed record StartupTask(string Program, string? DataFolder, bool Enabled)
+    internal sealed record StartupTask(string Program, string? DataFolder, bool IsEnabledAndElevated)
     {
         /// <summary>The folder whose tunnels the program shows after sign-in.</summary>
         public string Folder => DataFolder ?? Path.GetDirectoryName(Program) ?? "";
     }
 
-    public static bool IsEnabled() => ReadTask() is { Enabled: true };
+    public static bool IsEnabled() => ReadTask() is { IsEnabledAndElevated: true };
 
     public static void Set(bool enable, Action<string> log)
     {
@@ -64,13 +64,13 @@ public static class WindowsStartup
     {
         lock (SyncRoot)
         {
-            if (IsThisProcess) return null;
+            if (IsRunningFromStartupCopy) return null;
             if (ReadTask() is not { } z)
             {
                 if (Directory.Exists(Folder)) RemoveCopy();
                 return null;
             }
-            if (!z.Enabled) return null;   // someone disabled it in Task Scheduler or an ordinary program created it, so do not give it any rights
+            if (!z.IsEnabledAndElevated) return null;   // someone disabled it in Task Scheduler or an ordinary program created it, so do not give it any rights
             if (z.DataFolder == null)
             {
                 if (!IsSamePath(z.Folder, UserData.Folder) && File.Exists(z.Program))
@@ -111,7 +111,7 @@ public static class WindowsStartup
             try { UserData.Unprivileged(() => { using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) return 0; }); }
             catch (UnauthorizedAccessException e) { throw new InvalidOperationException(T($"Plik {p} może otworzyć tylko administrator, więc program uruchamiany po zalogowaniu nie odczytałby tuneli.", $"Only an administrator can open {p}, so WG-Frog started after sign-in could not read the tunnels."), e); }
         }
-        if (IsThisProcess) { Register(data); return; }   // the files are in place, because this program is running from them
+        if (IsRunningFromStartupCopy) { Register(data); return; }   // the files are in place, because this program is running from them
         if (ServiceInstaller.IsLite) throw new InvalidOperationException(T("Uruchamianie po zalogowaniu działa tylko w wersji samodzielnej, tej do pobrania.", "Starting after sign-in works only in the standalone version, the one available for download."));
 
         string newFolder = Path.Combine(Folder, "nowe");
@@ -143,6 +143,7 @@ public static class WindowsStartup
             throw;
         }
         ServiceInstaller.DeleteFolder(OldFolder);
+        DriverFiles.RemoveOldFolder(Folder);
         log(T($"Po zalogowaniu uruchomi się WG-Frog {ServiceInstaller.FileVersion(FilePath)} z chronionej kopii w {Folder}. Tunele zostają w {Path.TrimEndingDirectorySeparator(data)}.", $"After sign-in, WG-Frog {ServiceInstaller.FileVersion(FilePath)} will start from the protected copy in {Folder}. The tunnels stay in {Path.TrimEndingDirectorySeparator(data)}."));
     }
 
@@ -187,7 +188,7 @@ public static class WindowsStartup
     private static void Remove(Action<string> log)
     {
         if (ReadTask() != null) OpenScheduler().DeleteTask(Name, 0);
-        if (IsThisProcess) { log(T($"Uruchamianie po zalogowaniu wyłączone. Folder {Folder} zniknie, gdy następnym razem uruchomisz program z jego folderu.", $"Starting after sign-in is off. The folder {Folder} will be removed the next time you start the program from its own folder.")); return; }
+        if (IsRunningFromStartupCopy) { log(T($"Uruchamianie po zalogowaniu wyłączone. Folder {Folder} zniknie, gdy następnym razem uruchomisz program z jego folderu.", $"Starting after sign-in is off. The folder {Folder} will be removed the next time you start the program from its own folder.")); return; }
         RemoveCopy();
     }
 
@@ -237,10 +238,10 @@ public static class WindowsStartup
     /// </summary>
     private static void Register(string data)
     {
-        const int create = 2, limitedSid = 0x10, interactiveSid = 3;
+        const int create = 2, dontAddPrincipalAce = 0x10, interactiveToken = 3;
         string me = WindowsIdentity.GetCurrent().User!.Value;
         dynamic folder = OpenScheduler();
-        string? previous = ReadTask() is { } z ? (z.DataFolder == null || !z.Enabled ? "" : BuildXml(me, LauncherPath, BuildArguments(z.DataFolder))) : null;
+        string? previous = ReadTask() is { } z ? (z.DataFolder == null || !z.IsEnabledAndElevated ? "" : BuildXml(me, LauncherPath, BuildArguments(z.DataFolder))) : null;
         if (previous != null) folder.DeleteTask(Name, 0);
         try { Add(BuildXml(me, LauncherPath, BuildArguments(data))); }
         catch when (previous is { Length: > 0 })
@@ -249,7 +250,7 @@ public static class WindowsStartup
             throw;
         }
 
-        void Add(string xml) => folder.RegisterTask(Name, xml, create | limitedSid, null, null, interactiveSid, $"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{me})");
+        void Add(string xml) => folder.RegisterTask(Name, xml, create | dontAddPrincipalAce, null, null, interactiveToken, $"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{me})");
     }
 
     /// <summary>A backslash before the quote would change its meaning, hence E:\. for the root folder of a drive.</summary>

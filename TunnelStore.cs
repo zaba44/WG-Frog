@@ -41,7 +41,7 @@ public sealed class TunnelProfile
     [JsonPropertyName("nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("wireguard")] public string EncryptedConfig { get; set; } = "";
     [JsonPropertyName("vxlan")] public VxlanSettings? Vxlan { get; set; }
-    [JsonPropertyName("tylkoVxlan")] public bool OnlyVxlan { get; set; } = true;
+    [JsonPropertyName("tylkoVxlan")] public bool RouteOnlyVtep { get; set; } = true;
     [JsonPropertyName("most")] public string Bridge { get; set; } = "bridge";
     [JsonPropertyName("interfejsWg")] public string WireGuardInterface { get; set; } = "wireguard1";
     [JsonPropertyName("laczPrzyStarcie")] public bool ConnectAtStart { get; set; }
@@ -52,12 +52,12 @@ public sealed class TunnelProfile
     [JsonPropertyName("ostatnieAdresy")] public List<string> LastAddresses { get; set; } = [];
 
     /// <summary>Networks that go entirely through the tunnel although a network adapter has them too (RouteCollision.ConsentKey).</summary>
-    [JsonPropertyName("calaSiec")] public List<string> WholeNetworks { get; set; } = [];
+    [JsonPropertyName("calaSiec")] public List<string> ApprovedOverlaps { get; set; } = [];
 
     /// <summary>Trusted networks in which this tunnel is not needed: it disconnects in them and connects on its own elsewhere. Works together with connecting at start.</summary>
-    [JsonPropertyName("nieWSieciach")] public List<Guid> NotInNetworks { get; set; } = [];
+    [JsonPropertyName("nieWSieciach")] public List<Guid> DisconnectInNetworks { get; set; } = [];
 
-    [JsonIgnore] public bool FollowsNetworks => NotInNetworks.Count > 0 && (ConnectAtStart || BeforeSignIn);
+    [JsonIgnore] public bool UsesTrustedNetworks => DisconnectInNetworks.Count > 0 && (ConnectAtStart || BeforeSignIn);
 
     /// <summary>Null = only the Windows account protects the keys. The window sets it when there is a master password.</summary>
     [JsonIgnore] public Vault? Vault { get; set; }
@@ -79,7 +79,7 @@ public sealed class TunnelProfile
 
     /// <summary>Networks the tunnel should take: everything in AllowedIPs, or just the VXLAN router address.</summary>
     public List<IPNetwork> RoutesFor(WireGuardConfig k) =>
-        Vxlan != null && OnlyVxlan ? [IpNetworks.Host(IPAddress.Parse(Vxlan.Vtep))] : k.NoRoutes ? [] : k.Routes;
+        Vxlan != null && RouteOnlyVtep ? [IpNetworks.Host(IPAddress.Parse(Vxlan.Vtep))] : k.NoRoutes ? [] : k.Routes;
 
     /// <summary>Full validation before saving. Null = fine.</summary>
     public static string? Validate(string name, string text, VxlanSettings? vxlan)
@@ -131,7 +131,7 @@ public sealed class TunnelStore
     [JsonPropertyName("tunele")] public List<TunnelProfile> Tunnels { get; set; } = [];
     [JsonPropertyName("zaufaneSieci")] public List<TrustedNetwork> TrustedNetworks { get; set; } = [];
 
-    public List<TrustedNetwork> NetworksFor(TunnelProfile p) => [.. TrustedNetworks.Where(s => p.NotInNetworks.Contains(s.Id))];
+    public List<TrustedNetwork> NetworksFor(TunnelProfile p) => [.. TrustedNetworks.Where(s => p.DisconnectInNetworks.Contains(s.Id))];
 
     /// <summary>Present only after a master password has been set.</summary>
     [JsonPropertyName("sejf"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Vault? Vault { get; set; }
@@ -167,7 +167,7 @@ public sealed class TunnelStore
         catch (JsonException e)
         {
             string backup = $"{file}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
-            UserData.AsUser(() => File.Move(file, backup));   // if it stayed in place, the next start would pick it again instead of the newly saved tunnels
+            UserData.RunWithDataAccess(() => File.Move(file, backup));   // if it stayed in place, the next start would pick it again instead of the newly saved tunnels
             log(T($"BŁĄD: nie udało się odczytać zapisanych tuneli ({e.Message}). Plik zachowany jako {Path.GetFileName(backup)}.", $"ERROR: could not read the saved tunnels ({e.Message}). The file was kept as {Path.GetFileName(backup)}."));
             return new TunnelStore();
         }
@@ -176,13 +176,13 @@ public sealed class TunnelStore
     public void Save()
     {
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.TunnelStore);
-        UserData.AsUser(() => FileSaver.Save(Vault != null ? VaultPath : NewPath, data));
+        UserData.RunWithDataAccess(() => FileSaver.Save(Vault != null ? VaultPath : NewPath, data));
     }
 
     // The files are in the user's folder, see UserData.
-    private static bool Exists(string file) => UserData.AsUser(() => File.Exists(file));
-    private static string Content(string file) => UserData.AsUser(() => File.ReadAllText(file));
-    private static void Delete(string file) => UserData.AsUser(() => File.Delete(file));
+    private static bool Exists(string file) => UserData.RunWithDataAccess(() => File.Exists(file));
+    private static string Content(string file) => UserData.RunWithDataAccess(() => File.ReadAllText(file));
+    private static void Delete(string file) => UserData.RunWithDataAccess(() => File.Delete(file));
 
     /// <summary>
     /// Encrypts all tunnels again: with the new vault, or (null) with the Windows account only. Either all of them move
@@ -220,7 +220,7 @@ public sealed class TunnelStore
             throw;
         }
         if (oldVault != null || newVault == null || !Exists(NewPath)) return;
-        try { UserData.AsUser(() => File.Move(NewPath, BeforePasswordPath, true)); }
+        try { UserData.RunWithDataAccess(() => File.Move(NewPath, BeforePasswordPath, true)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* it stays under the old name, and the vault file is the one being read anyway */ }
     }
 }
