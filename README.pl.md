@@ -47,7 +47,7 @@ Oba składniki są w folderze `driver`, a ich źródła i licencje opisuje [NOTI
 
 - Nie ma blokady ruchu poza tunelem: gdy tunel z całym internetem się rozłączy, ruch idzie zwykłą drogą.
 - Program działa z prawami administratora z folderu, do którego go rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Przy ręcznym uruchomieniu Windows pyta o zgodę. Usługa i start po zalogowaniu, które działają bez pytania, używają kopii z folderu chronionego.
-- Program nie wysyła żadnych statystyk i nie sprawdza aktualizacji.
+- Program nie wysyła żadnych statystyk. Raz dziennie pyta GitHuba o listę wydań, żeby dać znać o nowej wersji. Nie wysyła niczego o Tobie ani o tunelach i niczego nie pobiera; GitHub widzi tylko Twój adres IP, jak przy każdych odwiedzinach. Możesz to wyłączyć w ustawieniach.
 - Dziennik i lista nazw tuneli są otwartym tekstem. Zanim dołączysz dziennik do zgłoszenia, usuń z niego prywatne nazwy i adresy.
 - Problemy z bezpieczeństwem zgłaszaj prywatnie przez **Security → Report a vulnerability** na GitHubie, a nie w publicznym zgłoszeniu.
 

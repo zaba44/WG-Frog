@@ -10,7 +10,8 @@ internal sealed class StatusStripe : Panel
 {
     private readonly IMainWindow _window;
     private readonly CounterButton _counter;
-    private readonly ActionButton _disconnect;
+    private readonly ActionButton _disconnect, _newVersion;
+    private bool _disconnectShown;
 
     /// <summary>The whole text is a button, so it can also be reached with the keyboard.</summary>
     private sealed class CounterButton : Button
@@ -80,7 +81,8 @@ internal sealed class StatusStripe : Panel
         BackColor = Surface;
         _counter = new CounterButton(showActive);
         _disconnect = new ActionButton(T("Rozłącz wszystkie", "Disconnect all"), window.DisconnectAll, ButtonKind.Filter) { Visible = false };
-        Controls.AddRange([_counter, _disconnect]);
+        _newVersion = new ActionButton("", window.ShowNewVersion, ButtonKind.Primary) { Visible = false };
+        Controls.AddRange([_counter, _newVersion, _disconnect]);
         RefreshState();
     }
 
@@ -91,17 +93,25 @@ internal sealed class StatusStripe : Panel
         bool enabled = t.Any(x => x.IsActive);
         double o = t.Where(x => x.IsActive).Sum(x => x.Meter.Now.Download), w = t.Where(x => x.IsActive).Sum(x => x.Meter.Now.Upload);
         _counter.SetCounts((t.Count(StateTexts.IsWorking), t.Count(x => x.View == TunnelView.Connecting), t.Count(StateTexts.HasProblem), t.Count, enabled ? $"↓ {StateTexts.Bytes(o)}/s   ↑ {StateTexts.Bytes(w)}/s" : ""));
-        if (_disconnect.Visible == enabled) return;
-        _disconnect.Visible = enabled;
+        string version = _window.NewVersion is { } v ? T($"Nowa wersja {v}", $"New version {v}") : "";
+        if (_disconnectShown == enabled && _newVersion.Text == version) return;
+        _newVersion.SetText(version);
+        _newVersion.Visible = version.Length > 0;
+        _disconnect.Visible = _disconnectShown = enabled;
         PerformLayout();
     }
 
     protected override void OnLayout(LayoutEventArgs e)
     {
         if (_disconnect == null) return;
-        Size r = _disconnect.GetPreferredSize(Size.Empty);
-        _disconnect.SetBounds(Width - r.Width - S(16), (Height - r.Height) / 2, r.Width, r.Height);
-        _counter.SetBounds(S(8), 0, Width - S(34) - r.Width, Height - 1);
+        int right = Width - S(16);
+        Size r = _disconnect.GetPreferredSize(Size.Empty), n = _newVersion.GetPreferredSize(Size.Empty);
+        _disconnect.SetBounds(right - r.Width, (Height - r.Height) / 2, r.Width, r.Height);
+        if (_disconnectShown) right -= r.Width + S(10);
+        n.Height = r.Height;
+        _newVersion.SetBounds(right - n.Width, (Height - n.Height) / 2, n.Width, n.Height);
+        if (_newVersion.Text.Length > 0) right -= n.Width + S(10);
+        _counter.SetBounds(S(8), 0, right - S(8), Height - 1);
     }
 
     protected override void OnPaint(PaintEventArgs e)

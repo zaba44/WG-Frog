@@ -32,7 +32,7 @@ public sealed class ServiceTests : IDisposable
         ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); (t.LastRequest, t.Phase) = (z, TunnelPhase.Running); return Task.CompletedTask; },
     };
 
-    private static void WaitFor(Func<bool> what) => Assert.True(SpinWait.SpinUntil(what, 20_000));   // the first tests share the processor with drawing all pages
+    private static void WaitFor(Func<bool> what) => Assert.True(SpinWait.SpinUntil(what, 5000));
 
     [Fact]
     public void Connects_at_start_and_manual_disconnect_lasts_until_the_next_one()

@@ -12,7 +12,7 @@ using Xunit;
 
 namespace FrogVXLAN.Tests;
 
-[Collection("sejf")]   // shared scale and theme
+[Collection("vault")]   // shared scale and theme
 public class LookTests
 {
     [Theory]
@@ -241,6 +241,7 @@ public class LookTests
         w.SelectedTunnel = t[0];
         window.ClientSize = new Size(Look.S(760), Look.S(520));
         Capture("male");
+        window.SetNewVersionForTest(new Version(0, 10, 1)); Capture("nowa-wersja");
         window.ClientSize = new Size(Look.S(1040), Look.S(700));
         w.DetailsExpanded = true;
         window.Edit(t[4]); Capture("edycja");

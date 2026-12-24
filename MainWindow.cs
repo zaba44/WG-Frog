@@ -605,6 +605,7 @@ internal sealed partial class MainWindow : Form
         if (_ticks++ % 5 == 0) _ = WatchCollisions();
         if (_ticks % 20 == 0 && _pendingRetries.Count > 0) _ = RetryFailed();
         CheckIdle();
+        _ = CheckForUpdate();
         RefreshState();
         _tray?.RefreshState(_store.Settings);
     }

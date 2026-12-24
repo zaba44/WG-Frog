@@ -19,6 +19,8 @@ Ten sam tunel włączaj tylko w jednym programie i na jednym komputerze naraz. D
 
 ### Nowa wersja programu
 
+Gdy wyjdzie nowa wersja, program pokaże powiadomienie i przycisk **Nowa wersja** nad listą. Otwiera on stronę wydań na GitHubie z opisem zmian i plikiem do pobrania. Program sprawdza to raz dziennie i sam niczego nie pobiera. Możesz to wyłączyć w ustawieniach.
+
 Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają, a kopia uruchamiana po zalogowaniu odświeża się sama. Folder `driver` musi leżeć obok programu. Do wersji 0.8.3 nazywał się `sterownik` i ten też działa, więc wystarczy podmienić sam plik exe.
 
 ## Lista i stany

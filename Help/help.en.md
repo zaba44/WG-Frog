@@ -19,6 +19,8 @@ Use the same tunnel in only one program and on one computer at a time. Two with 
 
 ### New version
 
+When a new version is out, the program shows a notification and a **New version** button above the list. It opens the releases page on GitHub with the description and the download. The program checks this once a day and downloads nothing by itself. You can turn this off in the settings.
+
 Click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay, and the copy started after sign-in updates itself. The `driver` folder must be next to the program. Up to version 0.8.3 it was called `sterownik`; that one works too, so replacing the exe file alone is enough.
 
 ## List and states

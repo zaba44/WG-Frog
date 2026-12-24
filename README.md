@@ -47,7 +47,7 @@ Both components are in the `driver` folder, with their sources and licenses desc
 
 - There is no kill switch: when a tunnel for all traffic disconnects, traffic takes the normal route.
 - The program runs with administrator rights from the folder you put it in. Any program that can change files in that folder, including other programs on your account, could gain those rights. Do not keep it in a shared folder. Windows asks for permission when you start it manually. The service and the start after sign-in, which run without asking, use copies in protected folders.
-- The program has no telemetry and does not check for updates.
+- The program has no telemetry. Once a day it asks GitHub for the list of releases to tell you about a new version. It sends nothing about you or your tunnels and downloads nothing; GitHub sees only your IP address, as with any visit. You can turn this off in the settings.
 - Logs and the list of tunnel names are plain text. Remove private names and addresses before you attach a log to an issue.
 - Report security problems privately through **Security → Report a vulnerability** on GitHub, not in a public issue.
 

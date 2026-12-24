@@ -119,6 +119,10 @@ internal interface IMainWindow
     string NetworkNames(TunnelProcess t);
     void SetFavorite(TunnelProcess t, bool favorite);
     void DisconnectAll();
+
+    /// <summary>Null = none, or nobody has checked yet.</summary>
+    Version? NewVersion { get; }
+    void ShowNewVersion();
     ListFilter Filter { get; set; }
     string SearchText { get; set; }
     bool DetailedList { get; set; }

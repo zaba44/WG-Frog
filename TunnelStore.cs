@@ -123,6 +123,10 @@ public sealed class AppSettings
     [JsonPropertyName("powiadomZerwanie")] public bool NotifyLost { get; set; } = true;
     [JsonPropertyName("powiadomPowrot")] public bool NotifyRestored { get; set; } = true;
     [JsonPropertyName("wiadomoZeSieChowa")] public bool HideHintShown { get; set; }
+    [JsonPropertyName("skipUpdateCheck"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool SkipUpdateCheck { get; set; }
+
+    /// <summary>The new version the user has already been notified about.</summary>
+    [JsonPropertyName("announcedVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AnnouncedVersion { get; set; }
 }
 
 public sealed class TunnelStore
