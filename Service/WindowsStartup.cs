@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using FrogVXLAN.Processes;
 using FrogVXLAN.Networking;
 using FrogVXLAN.Security;
+using FrogVXLAN.WireGuard;
 
 namespace FrogVXLAN.Service;
 
@@ -167,7 +168,7 @@ public static class WindowsStartup
         using (Stream z = typeof(WindowsStartup).Assembly.GetManifestResourceStream("WG-Frog-start.exe")!)
         using (FileStream k = File.Create(Path.Combine(destination, Path.GetFileName(LauncherPath)))) z.CopyTo(k);
         // The VXLAN adapter driver. Windows will not accept a replaced one, because it checks its signature.
-        string tap = AdapterInstaller.DriverFolder, target = Path.Combine(destination, "sterownik", Path.GetFileName(tap));
+        string tap = AdapterInstaller.DriverFolder, target = Path.Combine(destination, DriverFiles.FolderName, Path.GetFileName(tap));
         if (!Directory.Exists(tap)) return;
         Directory.CreateDirectory(target);
         foreach (string p in Directory.GetFiles(tap).Where(p => Path.GetExtension(p).ToLowerInvariant() is ".inf" or ".sys" or ".cat")) File.Copy(p, Path.Combine(target, Path.GetFileName(p)), true);

@@ -16,7 +16,7 @@ public sealed record PeerStatus(string Key, long Sent, long Received, DateTime? 
 /// </summary>
 public sealed unsafe class WireGuardNt : IDisposable
 {
-    public const int DriverVersion = 0x00010001;   // 1.1, together with the files in the "sterownik" folder
+    public const int DriverVersion = 0x00010001;   // 1.1, together with the files in the "driver" folder
 
     // Structure layout from wireguard.h (8-byte alignment, the same on x86, x64 and arm64)
     public const int InterfaceSize = 80, PeerSize = 136, AllowedIpSize = 24;
@@ -44,7 +44,7 @@ public sealed unsafe class WireGuardNt : IDisposable
 
     public ulong Luid { get; }
 
-    public static string FilePath => Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard", RuntimeInformation.ProcessArchitecture switch
+    public static string FilePath => DriverFiles.Locate(AppContext.BaseDirectory, "wireguard", RuntimeInformation.ProcessArchitecture switch
     {
         Architecture.Arm64 => "arm64",
         Architecture.X86 => "x86",
@@ -56,7 +56,7 @@ public sealed unsafe class WireGuardNt : IDisposable
         lock (LoadLock)
         {
             if (_dll != 0) return;
-            if (!File.Exists(FilePath)) throw new InvalidOperationException(T($"Brakuje pliku {FilePath}. Folder „sterownik” musi leżeć obok programu.", $"The file {FilePath} is missing. The “sterownik” folder must be next to the program."));
+            if (!File.Exists(FilePath)) throw new InvalidOperationException(T($"Brakuje pliku {FilePath}. Folder „driver” musi leżeć obok programu.", $"The file {FilePath} is missing. The “driver” folder must be next to the program."));
             nint d = NativeLibrary.Load(FilePath);
             _create = (delegate* unmanaged[Stdcall]<char*, char*, Guid*, nint>)NativeLibrary.GetExport(d, "WireGuardCreateAdapter");
             _close = (delegate* unmanaged[Stdcall]<nint, void>)NativeLibrary.GetExport(d, "WireGuardCloseAdapter");

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FrogVXLAN.Processes;
 using FrogVXLAN.Service;
+using FrogVXLAN.WireGuard;
 using Xunit;
 
 namespace FrogVXLAN.Tests;
@@ -259,10 +260,10 @@ public sealed class ServiceTests : IDisposable
     {
         string f = Path.Combine(Path.GetTempPath(), "wgfrog-" + Guid.NewGuid().ToString("N")), fresh = Path.Combine(f, "nowe"), old = Path.Combine(f, "stare");
         string Exe(string w) => Path.Combine(w, "a.exe");
-        string Dll(string w) => Path.Combine(w, "sterownik", "b.dll");
+        string Dll(string w) => Path.Combine(w, "driver", "b.dll");
         void Save(string w, string content)
         {
-            Directory.CreateDirectory(Path.Combine(w, "sterownik"));
+            Directory.CreateDirectory(Path.Combine(w, "driver"));
             File.WriteAllText(Exe(w), content);
             File.WriteAllText(Dll(w), content);
         }
@@ -319,10 +320,29 @@ public sealed class ServiceTests : IDisposable
     }
 
     [Fact]
+    public void Driver_folder_from_0_8_3_still_works()
+    {
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName;
+        try
+        {
+            string Dll(string folder) => Path.Combine(f, folder, "wireguard", "a.dll");
+            Assert.Equal(Dll("driver"), DriverFiles.Locate(f, "wireguard", "a.dll"));   // the error message shows the new name
+            Directory.CreateDirectory(Path.GetDirectoryName(Dll("sterownik"))!);
+            File.WriteAllText(Dll("sterownik"), "");
+            Assert.Equal(Dll("sterownik"), DriverFiles.Locate(f, "wireguard", "a.dll"));
+            Directory.CreateDirectory(Path.GetDirectoryName(Dll("driver"))!);
+            Assert.Equal(Dll("sterownik"), DriverFiles.Locate(f, "wireguard", "a.dll"));   // unpacked only in part
+            File.WriteAllText(Dll("driver"), "");
+            Assert.Equal(Dll("driver"), DriverFiles.Locate(f, "wireguard", "a.dll"));
+        }
+        finally { Directory.Delete(f, true); }
+    }
+
+    [Fact]
     public void Service_gets_only_genuine_libraries()
     {
         string f = Directory.CreateTempSubdirectory("wgfrog").FullName, source = Path.Combine(f, "z"), target = Path.Combine(f, "c");
-        string driver = Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard");
+        string driver = Path.Combine(AppContext.BaseDirectory, "driver", "wireguard");
         try
         {
             GenuineFiles.CopyLibraries(driver, source);   // the hashes match the files in the project

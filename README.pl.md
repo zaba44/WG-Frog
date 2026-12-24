@@ -25,7 +25,7 @@ Potrafi też dołączyć do tunelu WireGuard most warstwy 2 (L2) przez VXLAN do 
 ## Instalacja
 
 1. Pobierz plik .zip z [Releases](https://github.com/zaba44/WG-Frog/releases) i rozpakuj go do stałego folderu, na przykład `C:\Narzedzia\WG-Frog`. Nie wybieraj folderu w `C:\Program Files`. Program trzyma tam własne kopie dla usługi i startu po zalogowaniu.
-2. Uruchom `WG-Frog.exe`. Folder `sterownik` musi zostać obok niego.
+2. Uruchom `WG-Frog.exe`. Folder `driver` musi zostać obok niego.
 
 Program wymaga uprawnień administratora, bo zakłada karty sieciowe. Nie ma podpisu cyfrowego, więc Windows pokaże „Nieznany wydawca”, a SmartScreen może ostrzec. Sumę kontrolną SHA-256 pliku porównasz z tą na stronie wydania.
 
@@ -41,7 +41,7 @@ Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Help/help.pl.m
 - **VXLAN (warstwa 2):** sterownik karty sieciowej TAP-Windows6 od OpenVPN, podpisany przez Microsoft. Pakowaniem i rozpakowywaniem ramek VXLAN zajmuje się sam program. Sterownik jest potrzebny tylko do VXLAN-u.
 - **MTU:** dobierane samo, jeśli go nie ustawisz. WireGuard dostaje najwyżej 1420, a VXLAN o 50 mniej niż tunel, zwykle 1370.
 
-Oba składniki są w folderze `driver` (w wydaniu nazywa się `sterownik`), a ich źródła i licencje opisuje [NOTICE.md](NOTICE.md).
+Oba składniki są w folderze `driver`, a ich źródła i licencje opisuje [NOTICE.md](NOTICE.md).
 
 ## Warto wiedzieć
 

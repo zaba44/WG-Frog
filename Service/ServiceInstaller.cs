@@ -236,11 +236,10 @@ public static class ServiceInstaller
     /// <summary>The program and the WireGuard driver, verified. The lite libraries cannot be verified, so that version is not copied here.</summary>
     internal static void CopyProgram(string destination)
     {
-        string source = AppContext.BaseDirectory, driver = Path.Combine(source, "sterownik", "wireguard");
-        if (!File.Exists(WireGuardNt.FilePath)) throw new InvalidOperationException(T("Obok programu brakuje folderu „sterownik”.", "The “sterownik” folder is missing next to the program."));
+                if (!File.Exists(WireGuardNt.FilePath)) throw new InvalidOperationException(T("Obok programu brakuje folderu „driver”.", "The “driver” folder is missing next to the program."));
         Directory.CreateDirectory(destination);
         GenuineFiles.CopyProgram(Environment.ProcessPath!, Path.Combine(destination, Path.GetFileName(FilePath)));
-        string target = Path.Combine(destination, "sterownik", "wireguard");
+        string driver = Path.GetDirectoryName(Path.GetDirectoryName(WireGuardNt.FilePath))!, target = Path.Combine(destination, DriverFiles.FolderName, "wireguard");
         GenuineFiles.CopyLibraries(driver, target);
         foreach (string file in Directory.GetFiles(driver, "*.txt")) File.Copy(file, Path.Combine(target, Path.GetFileName(file)), true);   // license
     }

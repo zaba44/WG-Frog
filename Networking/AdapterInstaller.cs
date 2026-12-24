@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using FrogVXLAN.WireGuard;
 
 namespace FrogVXLAN.Networking;
 
@@ -22,7 +23,7 @@ public static unsafe partial class AdapterInstaller
     private const int DICD_GENERATE_ID = 1, DIF_REGISTERDEVICE = 0x19, SPDRP_HARDWAREID = 1, SPDRP_DRIVER = 9, DIGCF_PRESENT = 2;
     private const int ERROR_NO_DRIVER_SELECTED = unchecked((int)0xE0000203);
 
-    public static string DriverFolder => Path.Combine(AppContext.BaseDirectory, "sterownik",
+    public static string DriverFolder => DriverFiles.Locate(AppContext.BaseDirectory,
         RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "amd64");
 
     /// <summary>The id of the FrogVXLAN adapter, or null when there is none.</summary>
@@ -35,7 +36,7 @@ public static unsafe partial class AdapterInstaller
         return null;
     }
 
-    /// <summary>Adds the driver to the Windows driver store (from the "sterownik" folder next to the program, if present) and creates the adapter.</summary>
+    /// <summary>Adds the driver to the Windows driver store (from the "driver" folder next to the program, if present) and creates the adapter.</summary>
     public static void Create(Action<string> log)
     {
         if (RuntimeInformation.OSArchitecture != RuntimeInformation.ProcessArchitecture)

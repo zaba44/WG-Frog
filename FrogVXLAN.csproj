@@ -53,8 +53,8 @@
     <InternalsVisibleTo Include="FrogVXLAN.Tests" />
   </ItemGroup>
 
-  <!-- The drivers are separate files next to the exe (TAP: GPL v2), not a part of the program. Installed copies look for them in a folder named "sterownik". -->
+  <!-- The drivers are separate files next to the exe (TAP: GPL v2), not a part of the program. -->
   <ItemGroup>
-    <None Include="driver\**" Link="sterownik\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="driver\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

@@ -25,7 +25,7 @@ It can also add a Layer 2 (L2) VXLAN bridge to MikroTik RouterOS 7 over a WireGu
 ## Install
 
 1. Download the .zip file from [Releases](https://github.com/zaba44/WG-Frog/releases) and unpack it to a permanent folder, for example `C:\Tools\WG-Frog`. Do not use a folder in `C:\Program Files`: the program keeps its own copies there for the service and for starting after sign-in.
-2. Start `WG-Frog.exe`. The `sterownik` (driver) folder must stay next to it.
+2. Start `WG-Frog.exe`. The `driver` folder must stay next to it.
 
 The program needs administrator rights, because it creates network adapters. It is not code-signed, so Windows will show “Unknown publisher” and SmartScreen may warn you. You can compare the file's SHA-256 checksum with the one on the release page.
 
@@ -41,7 +41,7 @@ Click **Help** in the program or read it here: [English](Help/help.en.md), [Pols
 - **VXLAN (Layer 2):** the TAP-Windows6 network adapter driver from OpenVPN, signed by Microsoft. The program itself packs and unpacks the VXLAN frames. The driver is needed only for VXLAN.
 - **MTU:** chosen automatically unless you set it. WireGuard gets at most 1420, and VXLAN gets 50 less than the tunnel, usually 1370.
 
-Both components are in the `driver` folder (named `sterownik` in the release), with their sources and licenses described in [NOTICE.md](NOTICE.md).
+Both components are in the `driver` folder, with their sources and licenses described in [NOTICE.md](NOTICE.md).
 
 ## Good to know
 
