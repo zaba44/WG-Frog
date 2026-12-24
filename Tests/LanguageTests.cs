@@ -1,49 +1,49 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
-using FrogVXLAN.Okna;
+using FrogVXLAN.Views;
 using Xunit;
 
-namespace FrogVXLAN.Testy;
+namespace FrogVXLAN.Tests;
 
 /// <summary>
-/// Testy sprawdzaja polskie teksty. Z WGFROG_JEZYK=en mozna uruchomic testy ekranow (Name~rysuja), a wtedy kazdy polski napis,
-/// ktory zostal w angielskim oknie, jest bledem.
+/// The tests check the Polish texts. With WGFROG_LANGUAGE=en the page tests (Name~drawn) can be run in English, and then every Polish text
+/// left in the English window is an error.
 /// </summary>
-public class JezykTesty
+public class LanguageTests
 {
     [ModuleInitializer]
-    internal static void Wybierz() => Angielski = Environment.GetEnvironmentVariable("WGFROG_JEZYK") == "en";
+    internal static void PickLanguage() => IsEnglish = Environment.GetEnvironmentVariable("WGFROG_LANGUAGE") == "en";
 
-    internal static void Sprawdz(Control c, string ekran)
+    internal static void Validate(Control c, string screen)
     {
-        if (!Angielski) return;
-        string[] zle = [.. Napisy(c).Select(t => t.Replace("Żabiński", "")).Where(t => Regex.IsMatch(t, "[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ„]")).Where(t => t != "Polski").Distinct()];
-        if (zle.Length > 0) throw new InvalidOperationException($"{ekran}: {string.Join(" | ", zle)}");
+        if (!IsEnglish) return;
+        string[] bad = [.. Texts(c).Select(t => t.Replace("Żabiński", "")).Where(t => Regex.IsMatch(t, "[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ„]")).Where(t => t != "Polski").Distinct()];
+        if (bad.Length > 0) throw new InvalidOperationException($"{screen}: {string.Join(" | ", bad)}");
     }
 
-    private static IEnumerable<string> Napisy(Control c) => c.Controls.Cast<Control>().SelectMany(Napisy)
+    private static IEnumerable<string> Texts(Control c) => c.Controls.Cast<Control>().SelectMany(Texts)
         .Concat(c is ToolStrip m ? m.Items.Cast<ToolStripItem>().Select(i => i.Text ?? "") : []).Append(c.Text).Append(c.AccessibleName ?? "");
 
     [Theory]
-    [InlineData(JezykProgramu.Polski, false)]
-    [InlineData(JezykProgramu.Angielski, true)]
-    public void Wybor_z_ustawien_wygrywa_z_Windows(JezykProgramu j, bool angielski) => Assert.Equal(angielski, CzyAngielski(j));
+    [InlineData(AppLanguage.Polish, false)]
+    [InlineData(AppLanguage.English, true)]
+    public void Choice_in_settings_beats_Windows(AppLanguage j, bool english) => Assert.Equal(english, ResolveEnglish(j));
 
     [Fact]
-    public void Pomoc_ma_te_same_rozdzialy_w_obu_jezykach()
+    public void Help_has_the_same_chapters_in_both_languages()
     {
-        List<(string Tytul, string Tresc)> C(string plik)
+        List<(string Title, string Content)> C(string file)
         {
-            using var s = new StreamReader(typeof(StronaPomocy).Assembly.GetManifestResourceStream(plik)!);
-            return StronaPomocy.Rozdzialy(s.ReadToEnd().Replace("\r\n", "\n"));
+            using var s = new StreamReader(typeof(HelpPage).Assembly.GetManifestResourceStream(file)!);
+            return HelpPage.Chapters(s.ReadToEnd().Replace("\r\n", "\n"));
         }
-        var (pl, en) = (C("pomoc.pl.md"), C("pomoc.en.md"));
+        var (pl, en) = (C("help.pl.md"), C("help.en.md"));
         Assert.Equal(9, pl.Count);
-        Assert.Equal(pl.Select(r => StronaPomocy.Bloki(r.Tresc).Select(b => b.Rodzaj).ToArray()), en.Select(r => StronaPomocy.Bloki(r.Tresc).Select(b => b.Rodzaj).ToArray()));
+        Assert.Equal(pl.Select(r => HelpPage.Blocks(r.Content).Select(b => b.Kind).ToArray()), en.Select(r => HelpPage.Blocks(r.Content).Select(b => b.Kind).ToArray()));
     }
 
     [Fact]
-    public void Znacznik_klucza_dziala_w_obu_jezykach() => Assert.Equal("PrivateKey = K1\nPresharedKey = K2",
-        WireGuard.UkrywanieKluczy.Przywroc("PrivateKey = (zapisany klucz 1)\nPresharedKey = (saved key 2)", ["K1", "K2"]));
+    public void Key_mask_works_in_both_languages() => Assert.Equal("PrivateKey = K1\nPresharedKey = K2",
+        WireGuard.KeyMasking.Restore("PrivateKey = (zapisany klucz 1)\nPresharedKey = (saved key 2)", ["K1", "K2"]));
 }

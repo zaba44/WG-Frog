@@ -1,112 +1,112 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Procesy;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Processes;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Pod naglowkiem, na kazdym ekranie: ile tuneli pracuje, ile ma klopot i ile razem plynie.</summary>
-internal sealed class PasekStanu : Panel
+/// <summary>Below the header on every page: how many tunnels work, how many have a problem and the total traffic.</summary>
+internal sealed class StatusStripe : Panel
 {
-    private readonly IOkno _okno;
-    private readonly Licznik _licznik;
-    private readonly Przycisk _rozlacz;
+    private readonly IMainWindow _window;
+    private readonly CounterButton _counter;
+    private readonly ActionButton _disconnect;
 
-    /// <summary>Caly napis jest przyciskiem, zeby dalo sie w niego wejsc takze klawiatura.</summary>
-    private sealed class Licznik : Button
+    /// <summary>The whole text is a button, so it can also be reached with the keyboard.</summary>
+    private sealed class CounterButton : Button
     {
-        private bool _nad;
-        private (int Pracuje, int Laczy, int Problem, int Razem, string Ruch) _d;
+        private bool _hover;
+        private (int Working, int Connecting, int Problem, int Total, string Traffic) _d;
 
-        public Licznik(Action klik)
+        public CounterButton(Action onClick)
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
             (Cursor, UseMnemonic) = (Cursors.Hand, false);
-            Click += (_, _) => klik();
+            Click += (_, _) => onClick();
         }
 
-        public void Ustaw((int, int, int, int, string) d)
+        public void SetCounts((int, int, int, int, string) d)
         {
             if (d == _d && Text.Length > 0) return;
             _d = d;
-            Text = string.Join(", ", Czesci().Select(c => c.Tekst));
+            Text = string.Join(", ", Parts().Select(c => c.Text));
             Invalidate();
         }
 
-        private IEnumerable<(string Tekst, Color Kolor, Ikona? Znak, bool Duzy)> Czesci()
+        private IEnumerable<(string Text, Color Color, Glyph? Icon, bool Large)> Parts()
         {
-            yield return _d.Pracuje > 0 ? (T($"{(Form(_d.Pracuje) == 1 ? "Pracują" : "Pracuje")} {_d.Pracuje} z {_d.Razem}", $"Active: {_d.Pracuje} of {_d.Razem}"), Tekst, Ikona.Haczyk, true) : (T("Żaden tunel nie pracuje", "No active tunnels"), Opis, Ikona.Kreska, true);
-            if (_d.Laczy > 0) yield return (T($"łączy się: {_d.Laczy}", $"connecting: {_d.Laczy}"), Akcent, Ikona.Zegar, false);
-            if (_d.Problem > 0) yield return (T($"z problemem: {_d.Problem}", $"with problems: {_d.Problem}"), Uwaga, Ikona.Ostrzezenie, false);
-            if (_d.Ruch.Length > 0) yield return (_d.Ruch, Opis, null, false);
+            yield return _d.Working > 0 ? (T($"{(PluralForm(_d.Working) == 1 ? "Pracują" : "Pracuje")} {_d.Working} z {_d.Total}", $"Active: {_d.Working} of {_d.Total}"), Ink, Glyph.Check, true) : (T("Żaden tunel nie pracuje", "No active tunnels"), Muted, Glyph.Dash, true);
+            if (_d.Connecting > 0) yield return (T($"łączy się: {_d.Connecting}", $"connecting: {_d.Connecting}"), Accent, Glyph.Clock, false);
+            if (_d.Problem > 0) yield return (T($"z problemem: {_d.Problem}", $"with problems: {_d.Problem}"), Warn, Glyph.Warning, false);
+            if (_d.Traffic.Length > 0) yield return (_d.Traffic, Muted, null, false);
         }
 
-        /// <summary>1 = "pracuja" (2-4, 22-24…), 0 = "pracuje" (1, 5-21…).</summary>
-        private static int Form(int n) => n % 10 is >= 2 and <= 4 && n % 100 is < 12 or > 14 ? 1 : 0;
+        /// <summary>Polish plural of the verb: 1 = "pracują" (2-4, 22-24…), 0 = "pracuje" (1, 5-21…).</summary>
+        private static int PluralForm(int n) => n % 10 is >= 2 and <= 4 && n % 100 is < 12 or > 14 ? 1 : 0;
 
-        protected override void OnMouseEnter(EventArgs e) { _nad = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _nad = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(Tafla);
+            g.Clear(Surface);
             int x = S(8), b = S(16);
-            var czesci = Czesci().ToList();
-            int razem = x + czesci.Sum(c => Szerokosc(c)) - S(10);
-            if (_nad || Focused && ShowFocusCues) Prostokat(g, new Rectangle(0, S(4), Math.Min(Width, razem), Height - S(8)), 7, _nad ? Wybor : null, Focused && ShowFocusCues ? Akcent : null);
-            foreach (var c in czesci)
+            var parts = Parts().ToList();
+            int total = x + parts.Sum(c => PartWidth(c)) - S(10);
+            if (_hover || Focused && ShowFocusCues) DrawBox(g, new Rectangle(0, S(4), Math.Min(Width, total), Height - S(8)), 7, _hover ? Highlight : null, Focused && ShowFocusCues ? Accent : null);
+            foreach (var c in parts)
             {
                 if (x >= Width - S(30)) break;
                 int tx = x;
-                if (c.Znak is { } i)
+                if (c.Icon is { } i)
                 {
-                    Rysuj(g, i, new RectangleF(x, (Height - b) / 2f, b, b), c.Znak == Ikona.Haczyk ? Dobrze : c.Kolor, c.Duzy ? 3 : 2);
+                    DrawGlyph(g, i, new RectangleF(x, (Height - b) / 2f, b, b), c.Icon == Glyph.Check ? Good : c.Color, c.Large ? 3 : 2);
                     tx += b + S(6);
                 }
-                Pisz(g, c.Tekst, F(c.Duzy ? 15 : 13, c.Duzy ? 2 : 1), c.Kolor, tx, 0, Height, Width - tx);
-                x += Szerokosc(c);
+                DrawString(g, c.Text, F(c.Large ? 15 : 13, c.Large ? 2 : 1), c.Color, tx, 0, Height, Width - tx);
+                x += PartWidth(c);
             }
         }
 
-        private static int Szerokosc((string Tekst, Color Kolor, Ikona? Znak, bool Duzy) c) =>
-            Zmierz(c.Tekst, F(c.Duzy ? 15 : 13, c.Duzy ? 2 : 1)).Width + (c.Znak == null ? 0 : S(22)) + S(18);
+        private static int PartWidth((string Text, Color Color, Glyph? Icon, bool Large) c) =>
+            MeasureString(c.Text, F(c.Large ? 15 : 13, c.Large ? 2 : 1)).Width + (c.Icon == null ? 0 : S(22)) + S(18);
     }
 
-    public PasekStanu(IOkno okno, Action pokazWlaczone)
+    public StatusStripe(IMainWindow window, Action showActive)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        _okno = okno;
-        BackColor = Tafla;
-        _licznik = new Licznik(pokazWlaczone);
-        _rozlacz = new Przycisk(T("Rozłącz wszystkie", "Disconnect all"), okno.RozlaczWszystkie, Rodzaj.Filtr) { Visible = false };
-        Controls.AddRange([_licznik, _rozlacz]);
-        Odswiez();
+        _window = window;
+        BackColor = Surface;
+        _counter = new CounterButton(showActive);
+        _disconnect = new ActionButton(T("Rozłącz wszystkie", "Disconnect all"), window.DisconnectAll, ButtonKind.Filter) { Visible = false };
+        Controls.AddRange([_counter, _disconnect]);
+        RefreshState();
     }
 
-    public void Odswiez()
+    public void RefreshState()
     {
-        IReadOnlyList<TunelProces> t = _okno.Tunele;
-        Visible = t.Count > 0 && !_okno.Zablokowane;
-        bool wlaczone = t.Any(x => x.Aktywny);
-        double o = t.Where(x => x.Aktywny).Sum(x => x.Pomiar.Teraz.Odbior), w = t.Where(x => x.Aktywny).Sum(x => x.Pomiar.Teraz.Wysylanie);
-        _licznik.Ustaw((t.Count(Stany.Pracuje), t.Count(x => x.Widok == Widok.Laczy), t.Count(Stany.Problem), t.Count, wlaczone ? $"↓ {Stany.Bajty(o)}/s   ↑ {Stany.Bajty(w)}/s" : ""));
-        if (_rozlacz.Visible == wlaczone) return;
-        _rozlacz.Visible = wlaczone;
+        IReadOnlyList<TunnelProcess> t = _window.Tunnels;
+        Visible = t.Count > 0 && !_window.IsLocked;
+        bool enabled = t.Any(x => x.IsActive);
+        double o = t.Where(x => x.IsActive).Sum(x => x.Meter.Now.Download), w = t.Where(x => x.IsActive).Sum(x => x.Meter.Now.Upload);
+        _counter.SetCounts((t.Count(StateTexts.IsWorking), t.Count(x => x.View == TunnelView.Connecting), t.Count(StateTexts.HasProblem), t.Count, enabled ? $"↓ {StateTexts.Bytes(o)}/s   ↑ {StateTexts.Bytes(w)}/s" : ""));
+        if (_disconnect.Visible == enabled) return;
+        _disconnect.Visible = enabled;
         PerformLayout();
     }
 
     protected override void OnLayout(LayoutEventArgs e)
     {
-        if (_rozlacz == null) return;
-        Size r = _rozlacz.GetPreferredSize(Size.Empty);
-        _rozlacz.SetBounds(Width - r.Width - S(16), (Height - r.Height) / 2, r.Width, r.Height);
-        _licznik.SetBounds(S(8), 0, Width - S(34) - r.Width, Height - 1);
+        if (_disconnect == null) return;
+        Size r = _disconnect.GetPreferredSize(Size.Empty);
+        _disconnect.SetBounds(Width - r.Width - S(16), (Height - r.Height) / 2, r.Width, r.Height);
+        _counter.SetBounds(S(8), 0, Width - S(34) - r.Width, Height - 1);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        using var p = new Pen(Obrys);
+        using var p = new Pen(Outline);
         e.Graphics.DrawLine(p, 0, Height - 1, Width, Height - 1);
     }
 }

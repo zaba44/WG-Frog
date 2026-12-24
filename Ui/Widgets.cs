@@ -1,258 +1,258 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using static FrogVXLAN.Kontrolki.Wyglad;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Kontrolki;
+namespace FrogVXLAN.Ui;
 
-internal sealed class Napis : Control, IPomijana
+internal sealed class TextLabel : Control, ISkippable
 {
-    private readonly int _waga;
+    private readonly int _weight;
     private readonly float _px;
-    private Color _kolor;
+    private Color _color;
 
-    /// <summary>Jedna linia z wielokropkiem zamiast zawijania.</summary>
-    public bool Skracany;
-    private bool _pomin;
+    /// <summary>One line with an ellipsis instead of wrapping.</summary>
+    public bool Ellipsis;
+    private bool _skipped;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool Pomin
+    public bool Skipped
     {
-        get => _pomin;
-        set { if (_pomin == value) return; _pomin = value; Visible = !value; Uklad.Przelicz(this); }
+        get => _skipped;
+        set { if (_skipped == value) return; _skipped = value; Visible = !value; LayoutPanel.Relayout(this); }
     }
 
-    public Napis(string tekst, float px = 14, int waga = 0, Color? kolor = null)
+    public TextLabel(string text, float px = 14, int weight = 0, Color? color = null)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         SetStyle(ControlStyles.Selectable, false);
-        (_px, _waga, _kolor) = (px, waga, kolor ?? Tekst);
-        Text = tekst;
+        (_px, _weight, _color) = (px, weight, color ?? Ink);
+        Text = text;
         AccessibleRole = AccessibleRole.StaticText;
     }
 
-    public void Ustaw(string tekst, Color? kolor = null)
+    public void SetText(string text, Color? color = null)
     {
-        if (kolor is { } k && k != _kolor) { _kolor = k; Invalidate(); }
-        if (Text == tekst) return;
-        Text = tekst;
+        if (color is { } k && k != _color) { _color = k; Invalidate(); }
+        if (Text == text) return;
+        Text = text;
         Invalidate();
-        Uklad.Przelicz(this);
+        LayoutPanel.Relayout(this);
     }
 
-    public override Size GetPreferredSize(Size miejsce)
+    public override Size GetPreferredSize(Size available)
     {
-        Size r = Zmierz(Text.Length == 0 ? " " : Text, F(_px, _waga));
-        if (Skracany || miejsce.Width <= 0 || r.Width <= miejsce.Width && !Text.Contains('\n')) return r;
-        return TextRenderer.MeasureText(Text, F(_px, _waga), new Size(miejsce.Width, int.MaxValue), Akapit);
+        Size r = MeasureString(Text.Length == 0 ? " " : Text, F(_px, _weight));
+        if (Ellipsis || available.Width <= 0 || r.Width <= available.Width && !Text.Contains('\n')) return r;
+        return TextRenderer.MeasureText(Text, F(_px, _weight), new Size(available.Width, int.MaxValue), WrappedText);
     }
 
-    protected override void OnPaint(PaintEventArgs e) => Pisz(e.Graphics, Text, F(_px, _waga), _kolor, ClientRectangle, Skracany ? Linijka : Akapit);
+    protected override void OnPaint(PaintEventArgs e) => DrawString(e.Graphics, Text, F(_px, _weight), _color, ClientRectangle, Ellipsis ? SingleLine : WrappedText);
 }
 
-internal enum Rodzaj { Zwykly, Glowny, Plaski, Wsparcie, Filtr }
+internal enum ButtonKind { Normal, Primary, Flat, Support, Filter }
 
-/// <summary>Zwykly przycisk Windows (klawiatura, czytniki ekranu), tylko sam sie maluje.</summary>
-internal sealed class Przycisk : Button
+/// <summary>A regular Windows button (keyboard, screen readers) that only paints itself.</summary>
+internal sealed class ActionButton : Button
 {
-    private readonly Rodzaj _rodzaj;
-    private Ikona? _ikona;
-    private bool _nad, _wybrany;
+    private readonly ButtonKind _kind;
+    private Glyph? _icon;
+    private bool _hover, _selected;
 
-    public Przycisk(string tekst, Action klik, Rodzaj rodzaj = Rodzaj.Zwykly, Ikona? ikona = null)
+    public ActionButton(string text, Action onClick, ButtonKind kind = ButtonKind.Normal, Glyph? icon = null)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
-        (_rodzaj, _ikona) = (rodzaj, ikona);
-        Text = tekst;
+        (_kind, _icon) = (kind, icon);
+        Text = text;
         UseMnemonic = false;
         Cursor = Cursors.Hand;
-        Click += (_, _) => klik();
+        Click += (_, _) => onClick();
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool Wybrany
+    public bool IsSelected
     {
         set
         {
-            if (_wybrany == value) return;
-            _wybrany = value;
-            if (_rodzaj == Rodzaj.Filtr) AccessibleDescription = value ? "wybrany" : "";
+            if (_selected == value) return;
+            _selected = value;
+            if (_kind == ButtonKind.Filter) AccessibleDescription = value ? T("wybrany", "selected") : "";
             Invalidate();
         }
     }
 
-    public void Ustaw(string tekst)
+    public void SetText(string text)
     {
-        if (Text == tekst) return;
-        Text = tekst;
-        Uklad.Przelicz(this);
+        if (Text == text) return;
+        Text = text;
+        LayoutPanel.Relayout(this);
     }
 
-    private Font Czcionka => F(_rodzaj == Rodzaj.Filtr ? 13 : 14, 1);
+    private Font ButtonFont => F(_kind == ButtonKind.Filter ? 13 : 14, 1);
 
-    public override Size GetPreferredSize(Size miejsce)
+    public override Size GetPreferredSize(Size available)
     {
-        int tekst = Text.Length == 0 ? 0 : Zmierz(Text, Czcionka).Width, ikona = _ikona == null ? 0 : S(18) + (tekst > 0 ? S(8) : 0);
-        return new Size(tekst + ikona + 2 * S(_rodzaj switch { Rodzaj.Plaski => 7, Rodzaj.Filtr => 9, _ => 12 }), S(_rodzaj == Rodzaj.Filtr ? 28 : 34));
+        int text = Text.Length == 0 ? 0 : MeasureString(Text, ButtonFont).Width, icon = _icon == null ? 0 : S(18) + (text > 0 ? S(8) : 0);
+        return new Size(text + icon + 2 * S(_kind switch { ButtonKind.Flat => 7, ButtonKind.Filter => 9, _ => 12 }), S(_kind == ButtonKind.Filter ? 28 : 34));
     }
 
-    protected override void OnMouseEnter(EventArgs e) { _nad = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _nad = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnEnabledChanged(EventArgs e) { _nad = false; Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnEnabledChanged(EventArgs e) { _hover = false; Invalidate(); base.OnEnabledChanged(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Tlo);
-        bool nad = _nad && Enabled;
-        (Color? tlo, Color? obrys, Color tekst) = _rodzaj switch
+        g.Clear(Parent?.BackColor ?? Backdrop);
+        bool owner = _hover && Enabled;
+        (Color? back, Color? outline, Color text) = _kind switch
         {
-            Rodzaj.Glowny => ((Color?)(nad ? GlownyNad : Glowny), (Color?)null, Color.White),
-            Rodzaj.Plaski => (nad ? Wybor : null, null, nad || _wybrany ? Akcent : Tekst),
-            Rodzaj.Wsparcie => (nad ? Color.FromArgb(0x11, 0x67, 0x43) : DobrzeTlo, null, nad ? Color.White : Dobrze),
-            Rodzaj.Filtr => (_wybrany || nad ? Wybor : Tafla, _wybrany ? Akcent : Obrys, _wybrany || nad ? Akcent : Opis),
-            _ => (nad ? Wybor : Tafla, Obrys, nad ? Akcent : Tekst),
+            ButtonKind.Primary => ((Color?)(owner ? PrimaryHover : Primary), (Color?)null, Color.White),
+            ButtonKind.Flat => (owner ? Highlight : null, null, owner || _selected ? Accent : Ink),
+            ButtonKind.Support => (owner ? Color.FromArgb(0x11, 0x67, 0x43) : GoodBackdrop, null, owner ? Color.White : Good),
+            ButtonKind.Filter => (_selected || owner ? Highlight : Surface, _selected ? Accent : Outline, _selected || owner ? Accent : Muted),
+            _ => (owner ? Highlight : Surface, Outline, owner ? Accent : Ink),
         };
         if (!Enabled)
         {
-            tekst = Opis;
-            if (_rodzaj == Rodzaj.Glowny) (tlo, obrys) = (Tlo, Obrys);
+            text = Muted;
+            if (_kind == ButtonKind.Primary) (back, outline) = (Backdrop, Outline);
         }
-        if (Focused && ShowFocusCues) obrys = Akcent;
-        Prostokat(g, ClientRectangle, 7, tlo, obrys, Focused && ShowFocusCues ? 2 * Skala : 1);
-        int szer = Text.Length == 0 ? 0 : Zmierz(Text, Czcionka).Width, ik = _ikona == null ? 0 : S(18), odstep = ik > 0 && szer > 0 ? S(8) : 0;
-        int x = (Width - szer - ik - odstep) / 2;
-        if (_ikona is { } i) Rysuj(g, i, new RectangleF(x, (Height - ik) / 2f, ik, ik), tekst);
-        if (szer > 0) Pisz(g, Text, Czcionka, tekst, new Rectangle(x + ik + odstep, 0, Math.Min(szer, Width - x - ik - odstep), Height));
+        if (Focused && ShowFocusCues) outline = Accent;
+        DrawBox(g, ClientRectangle, 7, back, outline, Focused && ShowFocusCues ? 2 * DpiScale : 1);
+        int width = Text.Length == 0 ? 0 : MeasureString(Text, ButtonFont).Width, ik = _icon == null ? 0 : S(18), gap = ik > 0 && width > 0 ? S(8) : 0;
+        int x = (Width - width - ik - gap) / 2;
+        if (_icon is { } i) DrawGlyph(g, i, new RectangleF(x, (Height - ik) / 2f, ik, ik), text);
+        if (width > 0) DrawString(g, Text, ButtonFont, text, new Rectangle(x + ik + gap, 0, Math.Min(width, Width - x - ik - gap), Height));
     }
 }
 
-/// <summary>Wspolny rysunek pola wyboru i opcji.</summary>
-file static class Znacznik
+/// <summary>Shared drawing of check boxes and options.</summary>
+file static class CheckMark
 {
-    public static Size Rozmiar(string t, Size miejsce)
+    public static Size Measure(string t, Size available)
     {
-        int lewo = S(25), szer = miejsce.Width > lewo ? miejsce.Width - lewo : int.MaxValue;
-        Size r = TextRenderer.MeasureText(t, F(14), new Size(szer, int.MaxValue), Akapit);
-        return new Size(r.Width + lewo, Math.Max(r.Height, S(22)));
+        int left = S(25), width = available.Width > left ? available.Width - left : int.MaxValue;
+        Size r = TextRenderer.MeasureText(t, F(14), new Size(width, int.MaxValue), WrappedText);
+        return new Size(r.Width + left, Math.Max(r.Height, S(22)));
     }
 
-    public static void Maluj(Graphics g, ButtonBase c, bool zaznaczone, bool okragle, bool fokus)
+    public static void Draw(Graphics g, ButtonBase c, bool isChecked, bool round, bool focused)
     {
-        g.Clear(c.Parent?.BackColor ?? Tlo);
-        int b = S(16), linia = Zmierz("X", F(14)).Height, wys = Math.Max(linia, S(22));
-        var r = new Rectangle(0, (wys - b) / 2, b, b);
-        float promien = okragle ? 8 : 4;
-        Color tlo = zaznaczone ? c.Enabled ? Glowny : Tor : Tafla;
-        Prostokat(g, r, promien, tlo, fokus ? Akcent : zaznaczone ? tlo : Opis, fokus ? 2 * Skala : 1);
-        if (zaznaczone && okragle)
+        g.Clear(c.Parent?.BackColor ?? Backdrop);
+        int b = S(16), line = MeasureString("X", F(14)).Height, height = Math.Max(line, S(22));
+        var r = new Rectangle(0, (height - b) / 2, b, b);
+        float radius = round ? 8 : 4;
+        Color back = isChecked ? c.Enabled ? Primary : Track : Surface;
+        DrawBox(g, r, radius, back, focused ? Accent : isChecked ? back : Muted, focused ? 2 * DpiScale : 1);
+        if (isChecked && round)
         {
             int k = S(7);
-            Prostokat(g, new Rectangle(r.X + (b - k) / 2, r.Y + (b - k) / 2, k, k), 4, Color.White);
+            DrawBox(g, new Rectangle(r.X + (b - k) / 2, r.Y + (b - k) / 2, k, k), 4, Color.White);
         }
-        else if (zaznaczone) Rysuj(g, Ikona.Haczyk, new RectangleF(r.X + b * 0.2f, r.Y + b * 0.2f, b * 0.6f, b * 0.6f), Color.White, 4);
-        Pisz(g, c.Text, F(14), c.Enabled ? Tekst : Opis, new Rectangle(S(25), Math.Max(0, (wys - linia) / 2), c.Width - S(25), c.Height), Akapit);
+        else if (isChecked) DrawGlyph(g, Glyph.Check, new RectangleF(r.X + b * 0.2f, r.Y + b * 0.2f, b * 0.6f, b * 0.6f), Color.White, 4);
+        DrawString(g, c.Text, F(14), c.Enabled ? Ink : Muted, new Rectangle(S(25), Math.Max(0, (height - line) / 2), c.Width - S(25), c.Height), WrappedText);
     }
 }
 
-internal sealed class PoleWyboru : CheckBox
+internal sealed class CheckOption : CheckBox
 {
-    public PoleWyboru(string tekst, bool zaznaczone)
+    public CheckOption(string text, bool isChecked)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
-        (Text, Checked, Cursor, UseMnemonic) = (tekst, zaznaczone, Cursors.Hand, false);
+        (Text, Checked, Cursor, UseMnemonic) = (text, isChecked, Cursors.Hand, false);
     }
 
-    public override Size GetPreferredSize(Size miejsce) => Znacznik.Rozmiar(Text, miejsce);
-    protected override void OnPaint(PaintEventArgs e) => Znacznik.Maluj(e.Graphics, this, Checked, false, Focused && ShowFocusCues);
+    public override Size GetPreferredSize(Size available) => CheckMark.Measure(Text, available);
+    protected override void OnPaint(PaintEventArgs e) => CheckMark.Draw(e.Graphics, this, Checked, false, Focused && ShowFocusCues);
 }
 
-internal sealed class Opcja : RadioButton
+internal sealed class OptionButton : RadioButton
 {
-    public Opcja(string tekst, bool zaznaczone = false)
+    public OptionButton(string text, bool isChecked = false)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
-        (Text, Checked, Cursor, UseMnemonic) = (tekst, zaznaczone, Cursors.Hand, false);
+        (Text, Checked, Cursor, UseMnemonic) = (text, isChecked, Cursors.Hand, false);
     }
 
-    public override Size GetPreferredSize(Size miejsce) => Znacznik.Rozmiar(Text, miejsce);
-    protected override void OnPaint(PaintEventArgs e) => Znacznik.Maluj(e.Graphics, this, Checked, true, Focused && ShowFocusCues);
+    public override Size GetPreferredSize(Size available) => CheckMark.Measure(Text, available);
+    protected override void OnPaint(PaintEventArgs e) => CheckMark.Draw(e.Graphics, this, Checked, true, Focused && ShowFocusCues);
 }
 
-/// <summary>Przelacznik tunelu. Sam nie zmienia polozenia: pokazuje stan, o ktorym decyduje okno.</summary>
-internal sealed class Przelacznik : CheckBox
+/// <summary>The tunnel switch. It never moves on its own: it shows a state decided by the window.</summary>
+internal sealed class ToggleSwitch : CheckBox
 {
-    public Przelacznik(string opis, Action klik)
+    public ToggleSwitch(string description, Action onClick)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque, true);
-        (AutoCheck, AccessibleName, Cursor) = (false, opis, Cursors.Hand);
-        Click += (_, _) => klik();
+        (AutoCheck, AccessibleName, Cursor) = (false, description, Cursors.Hand);
+        Click += (_, _) => onClick();
     }
 
-    public Color Podloze;
-    public override Size GetPreferredSize(Size miejsce) => new(S(38), S(22));
+    public Color BackdropColor;
+    public override Size GetPreferredSize(Size available) => new(S(38), S(22));
 
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        g.Clear(Podloze);
-        Prostokat(g, ClientRectangle, 11, Checked ? Glowny : Tor, Focused && ShowFocusCues ? Akcent : null, 2 * Skala);
+        g.Clear(BackdropColor);
+        DrawBox(g, ClientRectangle, 11, Checked ? Primary : Track, Focused && ShowFocusCues ? Accent : null, 2 * DpiScale);
         int k = Height - 2 * S(3);
-        Prostokat(g, new Rectangle(Checked ? Width - k - S(3) : S(3), S(3), k, k), 11, Color.White);
+        DrawBox(g, new Rectangle(Checked ? Width - k - S(3) : S(3), S(3), k, k), 11, Color.White);
     }
 }
 
-/// <summary>Pole tekstowe w zaokraglonej ramce. Srodek to zwykly TextBox, wiec dziala zaznaczanie, schowek i edytory znakow.</summary>
-internal sealed class Pole : Panel
+/// <summary>A text field in a rounded frame. Inside is a regular TextBox, so selection, the clipboard and input methods work.</summary>
+internal sealed class TextField : Panel
 {
-    private readonly int _linie;
-    private readonly string _podpowiedz;
-    private bool _pasekCzeka;
-    public readonly TextBox Wnetrze;
+    private readonly int _lines;
+    private readonly string _placeholder;
+    private bool _scrollBarPending;
+    public readonly TextBox Inner;
 
-    /// <summary>W polu sa klucze, wiec tekst skopiowany z klawiatury albo z menu tez omija historie schowka.</summary>
-    public bool Tajne;
+    /// <summary>The field contains keys, so text copied with the keyboard or the menu also skips the clipboard history.</summary>
+    public bool IsSecret;
 
-    /// <param name="linie">0 = jedna linia do wpisywania, wiecej = pole wielowierszowe o tylu liniach.</param>
-    public Pole(string tekst, int linie = 0, bool tylkoOdczyt = false, string podpowiedz = "")
+    /// <param name="lines">0 = one line to type in, more = a multiline field with that many lines.</param>
+    public TextField(string text, int lines = 0, bool readOnly = false, string placeholder = "")
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        (_linie, _podpowiedz) = (linie, podpowiedz);
+        (_lines, _placeholder) = (lines, placeholder);
         Cursor = Cursors.IBeam;
-        Wnetrze = new Wejscie(this)
+        Inner = new InnerTextBox(this)
         {
-            BorderStyle = BorderStyle.None, Multiline = linie > 0, ReadOnly = tylkoOdczyt, WordWrap = true, AcceptsReturn = linie > 0, MaxLength = 0,
-            Font = linie > 0 ? F(13, 3) : F(14), ForeColor = Tekst, BackColor = linie > 0 ? Tlo : Tafla, Text = tekst,
+            BorderStyle = BorderStyle.None, Multiline = lines > 0, ReadOnly = readOnly, WordWrap = true, AcceptsReturn = lines > 0, MaxLength = 0,
+            Font = lines > 0 ? F(13, 3) : F(14), ForeColor = Ink, BackColor = lines > 0 ? Backdrop : Surface, Text = text,
         };
-        if (linie > 0)
+        if (lines > 0)
         {
-            PaskiPrzewijania(Wnetrze);
-            Wnetrze.TextChanged += (_, _) => PokazPasek();
-            Wnetrze.HandleCreated += (_, _) => { _pasekCzeka = false; PokazPasek(); };
+            StyleScrollBars(Inner);
+            Inner.TextChanged += (_, _) => UpdateScrollBar();
+            Inner.HandleCreated += (_, _) => { _scrollBarPending = false; UpdateScrollBar(); };
         }
-        BackColor = Wnetrze.BackColor;
-        Controls.Add(Wnetrze);
-        Wnetrze.GotFocus += (_, _) => Invalidate();
-        Wnetrze.LostFocus += (_, _) => Invalidate();
-        Click += (_, _) => Wnetrze.Focus();
+        BackColor = Inner.BackColor;
+        Controls.Add(Inner);
+        Inner.GotFocus += (_, _) => Invalidate();
+        Inner.LostFocus += (_, _) => Invalidate();
+        Click += (_, _) => Inner.Focus();
     }
 
-    /// <summary>Podpowiedz rysowana recznie: systemowa nie ma koloru, wiec w ciemnym motywie jest nieczytelna.</summary>
-    private sealed class Wejscie(Pole pole) : TextBox
+    /// <summary>The placeholder is drawn by hand: the system one has no color setting, so it is unreadable in the dark theme.</summary>
+    private sealed class InnerTextBox(TextField field) : TextBox
     {
         protected override void WndProc(ref Message m)
         {
-            const int WM_CUT = 0x300, WM_COPY = 0x301;   // tu trafiaja Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete i menu pod prawym przyciskiem
-            if (pole.Tajne && (m.Msg is WM_CUT or WM_COPY))
+            const int WM_CUT = 0x300, WM_COPY = 0x301;   // Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete and the right-click menu all end up here
+            if (field.IsSecret && (m.Msg is WM_CUT or WM_COPY))
             {
                 if (SelectionLength == 0) return;
-                try { KopiujTajne(SelectedText); }
-                catch (System.Runtime.InteropServices.ExternalException) { System.Media.SystemSounds.Beep.Play(); return; }   // schowek zajety: nic nie znika z pola
-                if (m.Msg == WM_CUT && !ReadOnly) Paste("");   // tak dziala cofanie Ctrl+Z
+                try { CopySecret(SelectedText); }
+                catch (System.Runtime.InteropServices.ExternalException) { System.Media.SystemSounds.Beep.Play(); return; }   // clipboard busy: nothing disappears from the field
+                if (m.Msg == WM_CUT && !ReadOnly) Paste("");   // this keeps Ctrl+Z working
                 return;
             }
             base.WndProc(ref m);
-            if (m.Msg != 0x000F || TextLength > 0 || pole._podpowiedz.Length == 0) return;
+            if (m.Msg != 0x000F || TextLength > 0 || field._placeholder.Length == 0) return;
             using Graphics g = Graphics.FromHwnd(Handle);
-            Pisz(g, pole._podpowiedz, Font, Opis, ClientRectangle, Akapit);
+            DrawString(g, field._placeholder, Font, Muted, ClientRectangle, WrappedText);
         }
 
         protected override bool ProcessCmdKey(ref Message m, Keys k)
@@ -263,60 +263,60 @@ internal sealed class Pole : Panel
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public string Wartosc { get => Wnetrze.Text; set => Wnetrze.Text = value; }
+    public string Value { get => Inner.Text; set => Inner.Text = value; }
 
     protected override void OnEnabledChanged(EventArgs e)
     {
         base.OnEnabledChanged(e);
-        BackColor = Wnetrze.BackColor = Enabled && _linie == 0 ? Tafla : Tlo;
+        BackColor = Inner.BackColor = Enabled && _lines == 0 ? Surface : Backdrop;
         Invalidate();
     }
 
     /// <summary>
-    /// Pasek przewijania tylko wtedy, gdy tekst sie nie miesci. Z opoznieniem, bo zmiana paska tworzy pole od nowa, a wywolana
-    /// w trakcie jego tworzenia konczy sie wyjatkiem (powrot na liste z rozwinietymi szczegolami zamykal program).
+    /// The scroll bar appears only when the text does not fit. Delayed, because changing it recreates the field, and doing that
+    /// during its creation throws an exception (returning to the list with the details expanded used to close the program).
     /// </summary>
-    private void PokazPasek()
+    private void UpdateScrollBar()
     {
-        if (_linie == 0 || _pasekCzeka || !Wnetrze.IsHandleCreated) return;
-        _pasekCzeka = true;
-        Wnetrze.BeginInvoke(() =>
+        if (_lines == 0 || _scrollBarPending || !Inner.IsHandleCreated) return;
+        _scrollBarPending = true;
+        Inner.BeginInvoke(() =>
         {
-            _pasekCzeka = false;
-            if (!Wnetrze.IsHandleCreated) return;
-            ScrollBars s = Wnetrze.GetLineFromCharIndex(Wnetrze.TextLength) + 1 > Wnetrze.Height / Wnetrze.Font.Height ? ScrollBars.Vertical : ScrollBars.None;
-            if (Wnetrze.ScrollBars != s) Wnetrze.ScrollBars = s;
+            _scrollBarPending = false;
+            if (!Inner.IsHandleCreated) return;
+            ScrollBars s = Inner.GetLineFromCharIndex(Inner.TextLength) + 1 > Inner.Height / Inner.Font.Height ? ScrollBars.Vertical : ScrollBars.None;
+            if (Inner.ScrollBars != s) Inner.ScrollBars = s;
         });
     }
 
-    public override Size GetPreferredSize(Size miejsce) => new(miejsce.Width > 0 ? miejsce.Width : S(160), _linie == 0 ? S(36) : Wnetrze.Font.Height * _linie + S(22));
+    public override Size GetPreferredSize(Size available) => new(available.Width > 0 ? available.Width : S(160), _lines == 0 ? S(36) : Inner.Font.Height * _lines + S(22));
 
     protected override void OnLayout(LayoutEventArgs e)
     {
-        int x = S(12), h = _linie == 0 ? Wnetrze.PreferredHeight : Height - S(16);
-        Wnetrze.SetBounds(x, _linie == 0 ? (Height - h) / 2 : S(8), Width - x - S(_linie == 0 ? 12 : 5), h);
-        PokazPasek();
+        int x = S(12), h = _lines == 0 ? Inner.PreferredHeight : Height - S(16);
+        Inner.SetBounds(x, _lines == 0 ? (Height - h) / 2 : S(8), Width - x - S(_lines == 0 ? 12 : 5), h);
+        UpdateScrollBar();
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? Tlo);
-        bool f = Wnetrze.Focused && !Wnetrze.ReadOnly;
-        Prostokat(e.Graphics, ClientRectangle, 7, BackColor, f ? Akcent : Obrys, f ? 2 * Skala : 1);
+        e.Graphics.Clear(Parent?.BackColor ?? Backdrop);
+        bool f = Inner.Focused && !Inner.ReadOnly;
+        DrawBox(e.Graphics, ClientRectangle, 7, BackColor, f ? Accent : Outline, f ? 2 * DpiScale : 1);
     }
 }
 
-/// <summary>Kolorowa etykieta stanu: ikona i tekst, wiec kolor nie jest jedyna informacja.</summary>
-internal static class Etykieta
+/// <summary>A colored state badge: icon and text, so color is not the only information.</summary>
+internal static class StateBadge
 {
-    public static int Szerokosc(string tekst, float px = 13) => Zmierz(tekst, F(px, 1)).Width + S(18 + 5 + 12);
+    public static int Width(string text, float px = 13) => MeasureString(text, F(px, 1)).Width + S(18 + 5 + 12);
 
-    public static int Maluj(Graphics g, Ikona i, string tekst, Color kolor, Color tlo, int x, int y, int wysokosc, int najwyzej, float px = 13)
+    public static int Draw(Graphics g, Glyph i, string text, Color color, Color back, int x, int y, int height, int atMost, float px = 13)
     {
-        int w = Math.Min(Szerokosc(tekst, px), najwyzej), b = S(16);
-        Prostokat(g, new Rectangle(x, y, w, wysokosc), 6, tlo);
-        Rysuj(g, i, new RectangleF(x + S(6), y + (wysokosc - b) / 2f, b, b), kolor);
-        Pisz(g, tekst, F(px, 1), kolor, new Rectangle(x + S(6) + b + S(5), y, w - b - S(17), wysokosc));
+        int w = Math.Min(Width(text, px), atMost), b = S(16);
+        DrawBox(g, new Rectangle(x, y, w, height), 6, back);
+        DrawGlyph(g, i, new RectangleF(x + S(6), y + (height - b) / 2f, b, b), color);
+        DrawString(g, text, F(px, 1), color, new Rectangle(x + S(6) + b + S(5), y, w - b - S(17), height));
         return x + w;
     }
 }

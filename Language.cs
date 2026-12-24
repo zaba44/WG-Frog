@@ -3,22 +3,22 @@ using System.Globalization;
 
 namespace FrogVXLAN;
 
-public enum JezykProgramu { JakWindows, Polski, Angielski }
+public enum AppLanguage { FollowWindows, Polish, English }
 
-/// <summary>Kazdy tekst ma obie wersje w miejscu uzycia, wiec przy zmianie jednej widac od razu druga.</summary>
-public static class Jezyk
+/// <summary>Every text has both versions where it is used, so changing one immediately shows the other.</summary>
+public static class Language
 {
-    /// <summary>Okno ustawia go z ustawien. Usluga i procesy tuneli dostaja go z poleceniem.</summary>
-    public static bool Angielski;
+    /// <summary>The window sets it from the settings. The service and the tunnel processes get it with a command.</summary>
+    public static bool IsEnglish;
 
-    public static string T(string polski, string angielski) => Angielski ? angielski : polski;
+    public static string T(string polish, string english) => IsEnglish ? english : polish;
 
-    public static void Ustaw(JezykProgramu j) => Angielski = CzyAngielski(j);
+    public static void SetLanguage(AppLanguage j) => IsEnglish = ResolveEnglish(j);
 
-    internal static bool CzyAngielski(JezykProgramu j) => j switch
+    internal static bool ResolveEnglish(AppLanguage j) => j switch
     {
-        JezykProgramu.Polski => false,
-        JezykProgramu.Angielski => true,
+        AppLanguage.Polish => false,
+        AppLanguage.English => true,
         _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "pl",
     };
 }

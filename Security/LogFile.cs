@@ -1,31 +1,31 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-namespace FrogVXLAN.Zabezpieczenia;
+namespace FrogVXLAN.Security;
 
-/// <summary>Dziennik na dysku. Pelny plik dostaje numer, a zostaja trzy ostatnie, wiec historia nie znika w calosci.</summary>
-internal static class PlikDziennika
+/// <summary>The log on disk. A full file gets a number and the last three are kept, so the history never disappears entirely.</summary>
+internal static class LogFile
 {
-    internal const int Limit = 1 << 20, Poprzednich = 3;
+    internal const int SizeLimit = 1 << 20, OlderFiles = 3;
 
-    /// <summary>Folder tylko do odczytu albo brak miejsca nie moze zatrzymac programu, wiec blad pomijamy.</summary>
-    public static void Dopisz(string plik, string linia)
+    /// <summary>A read-only folder or a full disk must not stop the program, so the error is ignored.</summary>
+    public static void Append(string file, string line)
     {
         try
         {
-            try { if (new FileInfo(plik) is { Exists: true, Length: > Limit }) Przesun(plik); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // ktos trzyma starszy plik; nowe wpisy sa wazniejsze niz rozmiar
-            File.AppendAllText(plik, linia + Environment.NewLine);
+            try { if (new FileInfo(file) is { Exists: true, Length: > SizeLimit }) Rotate(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // someone holds an older file; new entries matter more than the size
+            File.AppendAllText(file, line + Environment.NewLine);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Przesun(string plik)
+    private static void Rotate(string file)
     {
-        for (int i = Poprzednich; i > 0; i--)
+        for (int i = OlderFiles; i > 0; i--)
         {
-            string starszy = i == 1 ? plik : Numer(plik, i - 1);
-            if (File.Exists(starszy)) File.Move(starszy, Numer(plik, i), true);
+            string older = i == 1 ? file : Numbered(file, i - 1);
+            if (File.Exists(older)) File.Move(older, Numbered(file, i), true);
         }
     }
 
-    internal static string Numer(string plik, int i) => Path.ChangeExtension(plik, i + Path.GetExtension(plik));
+    internal static string Numbered(string file, int i) => Path.ChangeExtension(file, i + Path.GetExtension(file));
 }

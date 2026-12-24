@@ -1,93 +1,93 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Diagnostics;
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Okna;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Usluga;
-using FrogVXLAN.Zabezpieczenia;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Views;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Service;
+using FrogVXLAN.Security;
+using static FrogVXLAN.Ui.Look;
 
 namespace FrogVXLAN;
 
-/// <summary>Rama okna: naglowek, zmiana ekranow, motyw, skala, zasobnik.</summary>
-partial class GlowneOkno : IOkno, StronaUstawien.IUstawienia
+/// <summary>Window frame: header, page navigation, theme, scale, tray icon.</summary>
+partial class MainWindow : IMainWindow, SettingsPage.ISettingsHost
 {
-    private const string Wsparcie = "https://cuplink.to/zaba44";
+    private const string Support = "https://cuplink.to/zaba44";
 
-    private Panel _naglowek = null!, _miejsce = null!;
-    private Rzad _nawigacja = null!, _klodka = null!;
-    private PasekStanu _pasek = null!;
-    private Przycisk _doTuneli = null!, _doUstawien = null!, _doPomocy = null!;
-    private Strona? _strona;
-    private Zasobnik? _zasobnik;
-    private TunelProces? _zaznaczony;
-    private readonly List<string> _linie = [];
-    private bool _startZWindows, _buduje;
+    private Panel _header = null!, _host = null!;
+    private RowLayout _navigation = null!, _lockRow = null!;
+    private StatusStripe _stripe = null!;
+    private ActionButton _tunnelsButton = null!, _settingsButton = null!, _helpButton = null!;
+    private Page? _page;
+    private TrayIcon? _tray;
+    private TunnelProcess? _selected;
+    private readonly List<string> _lines = [];
+    private bool _startsWithWindows, _building;
 
-    private void ZbudujOkno()
+    private void BuildWindow()
     {
         Text = "WG-Frog";
-        AutoScaleMode = AutoScaleMode.None;   // skaluje Wyglad.S, a zmiana skali buduje ekran od nowa
+        AutoScaleMode = AutoScaleMode.None;   // Look.S does the scaling, and a scale change rebuilds the page
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         KeyPreview = true;
-        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { /* zostaje domyslna */ }
-        _ = Handle;   // teraz znana jest skala ekranu, a dziennik moze pisac z innych watkow
-        Skala = DeviceDpi / 96f;
-        Rectangle ekran = Screen.FromControl(this).WorkingArea;
-        ClientSize = new Size(Math.Min(S(1040), ekran.Width - S(40)), Math.Min(S(750), ekran.Height - S(60)));
-        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && _strona is not (StronaTuneli or StronaPusta) && !Zablokowane) { e.Handled = true; PokazGlowna(); } };
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += ZmianaWSystemie;
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { /* the default one stays */ }
+        _ = Handle;   // the screen scale is known now, and the log may be written from other threads
+        DpiScale = DeviceDpi / 96f;
+        Rectangle screen = Screen.FromControl(this).WorkingArea;
+        ClientSize = new Size(Math.Min(S(1040), screen.Width - S(40)), Math.Min(S(750), screen.Height - S(60)));
+        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && _page is not (TunnelListPage or EmptyPage) && !IsLocked) { e.Handled = true; ShowHome(); } };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnPreferencesChanged;
     }
 
-    private void ZmianaWSystemie(object? nadawca, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    private void OnPreferencesChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
-        if (_magazyn.Ustawienia.Motyw == Motyw.JakWindows && IsHandleCreated) BeginInvoke(() => { if (SystemCiemny() != Ciemny) Przebuduj(); });
+        if (_store.Settings.Theme == AppTheme.FollowWindows && IsHandleCreated) BeginInvoke(() => { if (IsSystemDark() != IsDark) Rebuild(); });
     }
 
-    /// <summary>Rysuje cale okno od nowa wedlug motywu i skali. Wpisany tekst i rozpoczete pytanie przechodza do nowego ekranu.</summary>
-    private void Przebuduj()
+    /// <summary>Redraws the whole window for the theme and scale. Typed text and a pending question move to the new page.</summary>
+    private void Rebuild()
     {
-        if (_buduje) return;
-        _buduje = true;
+        if (_building) return;
+        _building = true;
         try
         {
-            Wyglad.Ustaw(_magazyn.Ustawienia.Motyw switch { Motyw.Jasny => false, Motyw.Ciemny => true, _ => SystemCiemny() });
+            Look.SetTheme(_store.Settings.Theme switch { AppTheme.Light => false, AppTheme.Dark => true, _ => IsSystemDark() });
             SuspendLayout();
-            Strona? stara = _strona;
-            Control[] dotad = [.. Controls.Cast<Control>()];
-            BackColor = Tlo;
-            PasekTytulu(this);
+            Page? old = _page;
+            Control[] previous = [.. Controls.Cast<Control>()];
+            BackColor = Backdrop;
+            StyleTitleBar(this);
             MinimumSize = SizeFromClientSize(new Size(S(760), S(520)));
 
-            _doTuneli = new Przycisk(T("Tunele", "Tunnels"), () => PokazGlowna(), Rodzaj.Plaski);
-            _doUstawien = new Przycisk(T("Ustawienia", "Settings"), PokazUstawienia, Rodzaj.Plaski, Ikona.Ustawienia);
-            _doPomocy = new Przycisk(T("Pomoc", "Help"), PokazPomoc, Rodzaj.Plaski);
-            var motyw = new Przycisk("", () => BeginInvoke(() =>
+            _tunnelsButton = new ActionButton(T("Tunele", "Tunnels"), () => ShowHome(), ButtonKind.Flat);
+            _settingsButton = new ActionButton(T("Ustawienia", "Settings"), ShowSettings, ButtonKind.Flat, Glyph.Settings);
+            _helpButton = new ActionButton(T("Pomoc", "Help"), ShowHelp, ButtonKind.Flat);
+            var theme = new ActionButton("", () => BeginInvoke(() =>
             {
-                _magazyn.Ustawienia.Motyw = Ciemny ? Motyw.Jasny : Motyw.Ciemny;
-                ZmienionoUstawienia(true);
-            }), Rodzaj.Plaski, Ciemny ? Ikona.Slonce : Ikona.Ksiezyc) { AccessibleName = T("Zmień motyw", "Change theme") };
-            var zakoncz = new Przycisk(T("Zakończ", "Quit"), () => BeginInvoke(async () => await Zakoncz(true)), Rodzaj.Plaski);
-            var wsparcie = new Przycisk(T("♥ Wsparcie", "♥ Support"), () => OtworzAdres(Wsparcie), Rodzaj.Wsparcie);
-            _naglowek = new Rzad(new Logo(), new Napis("WG-Frog", 20, 2), _nawigacja = new Rzad(_doTuneli, _doUstawien, _doPomocy), new Rozpychacz(), _klodka = new Rzad(new Przycisk(T("Zablokuj", "Lock"), Zablokuj, Rodzaj.Plaski, Ikona.Klodka)), motyw, zakoncz, wsparcie)
+                _store.Settings.Theme = IsDark ? AppTheme.Light : AppTheme.Dark;
+                SettingsChanged(true);
+            }), ButtonKind.Flat, IsDark ? Glyph.Sun : Glyph.Moon) { AccessibleName = T("Zmień motyw", "Change theme") };
+            var quit = new ActionButton(T("Zakończ", "Quit"), () => BeginInvoke(async () => await Quit(true)), ButtonKind.Flat);
+            var support = new ActionButton(T("♥ Wsparcie", "♥ Support"), () => OpenUrl(Support), ButtonKind.Support);
+            _header = new RowLayout(new Logo(), new TextLabel("WG-Frog", 20, 2), _navigation = new RowLayout(_tunnelsButton, _settingsButton, _helpButton), new Spacer(), _lockRow = new RowLayout(new ActionButton(T("Zablokuj", "Lock"), LockNow, ButtonKind.Flat, Glyph.Padlock)), theme, quit, support)
             {
-                Dock = DockStyle.Top, Height = S(52), BackColor = Tafla, Padding = new Padding(S(16), 0, S(16), S(2)),
+                Dock = DockStyle.Top, Height = S(52), BackColor = Surface, Padding = new Padding(S(16), 0, S(16), S(2)),
             };
-            _naglowek.Paint += (_, e) => { using var p = new Pen(Obrys); e.Graphics.DrawLine(p, 0, _naglowek.Height - 1, _naglowek.Width, _naglowek.Height - 1); };
-            _miejsce = new Panel { Dock = DockStyle.Fill, BackColor = Tlo };
-            _pasek = new PasekStanu(this, PokazWlaczone) { Dock = DockStyle.Top, Height = S(40) };
-            Controls.Add(_miejsce);
-            Controls.Add(_pasek);
-            Controls.Add(_naglowek);
-            _strona = null;
-            Wstaw(stara?.Odtworz() ?? Glowna());
-            foreach (Control c in dotad) c.Dispose();
+            _header.Paint += (_, e) => { using var p = new Pen(Outline); e.Graphics.DrawLine(p, 0, _header.Height - 1, _header.Width, _header.Height - 1); };
+            _host = new Panel { Dock = DockStyle.Fill, BackColor = Backdrop };
+            _stripe = new StatusStripe(this, ShowActive) { Dock = DockStyle.Top, Height = S(40) };
+            Controls.Add(_host);
+            Controls.Add(_stripe);
+            Controls.Add(_header);
+            _page = null;
+            InsertPage(old?.Recreate() ?? HomePage());
+            foreach (Control c in previous) c.Dispose();
             ResumeLayout();
         }
-        finally { _buduje = false; }
-        Odswiez();
+        finally { _building = false; }
+        RefreshState();
     }
 
     private sealed class Logo : Control
@@ -98,249 +98,249 @@ partial class GlowneOkno : IOkno, StronaUstawien.IUstawienia
             SetStyle(ControlStyles.Selectable, false);
         }
         public override Size GetPreferredSize(Size m) => new(S(40), S(40));
-        protected override void OnPaint(PaintEventArgs e) => RysujObraz(e.Graphics, Zaba, ClientRectangle);
+        protected override void OnPaint(PaintEventArgs e) => DrawPicture(e.Graphics, FrogImage, ClientRectangle);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        Skala = e.DeviceDpiNew / 96f;
-        Przebuduj();
+        DpiScale = e.DeviceDpiNew / 96f;
+        Rebuild();
     }
 
-    // Do testow wygladu
-    internal void PokazDoTestu(Strona s) => Przejdz(s, false);
-    internal void Siec(string karta, string brama, string mac, string wifi) { _czujka.Miejsca = [new(karta, brama, mac, wifi)]; _strona?.Odswiez(); }
-    internal void UstawSkale(float skala)
+    // For the appearance tests
+    internal void ShowForTest(Page s) => Navigate(s, false);
+    internal void SetNetworkForTest(string adapter, string gateway, string mac, string wifi) { _sensor.Places = [new(adapter, gateway, mac, wifi)]; _page?.RefreshState(); }
+    internal void SetScaleForTest(float scale)
     {
-        Skala = skala;
+        DpiScale = scale;
         ClientSize = new Size(S(1040), S(750));
-        Przebuduj();
+        Rebuild();
     }
 
-    private Strona Glowna() => _tunele.Count == 0 ? new StronaPusta(this) : new StronaTuneli(this);
+    private Page HomePage() => _tunnels.Count == 0 ? new EmptyPage(this) : new TunnelListPage(this);
 
-    private void Wstaw(Strona s)
+    private void InsertPage(Page s)
     {
-        Strona? stara = _strona;
-        _strona = s;
-        _miejsce.SuspendLayout();
-        _miejsce.Controls.Add(s);
+        Page? old = _page;
+        _page = s;
+        _host.SuspendLayout();
+        _host.Controls.Add(s);
         s.BringToFront();
-        stara?.Dispose();
-        _miejsce.ResumeLayout();
-        _doTuneli.Wybrany = s is StronaTuneli or StronaPusta;
-        _doPomocy.Wybrany = s is StronaPomocy;
-        _doUstawien.Wybrany = s is StronaUstawien or StronaZabezpieczen or StronaSieci { Tunel: null };
-        s.Odswiez();
-        UlozBlokade();
+        old?.Dispose();
+        _host.ResumeLayout();
+        _tunnelsButton.IsSelected = s is TunnelListPage or EmptyPage;
+        _helpButton.IsSelected = s is HelpPage;
+        _settingsButton.IsSelected = s is SettingsPage or SecurityPage or NetworksPage { Tunnel: null };
+        s.RefreshState();
+        LayoutLock();
     }
 
-    /// <summary>False, gdy uzytkownik woli zostac przy niezapisanych zmianach.</summary>
-    private bool Przejdz(Strona nowa, bool pytaj = true)
+    /// <summary>False when the user prefers to stay with the unsaved changes.</summary>
+    private bool Navigate(Page next, bool ask = true)
     {
-        if (pytaj && _strona is { Zmieniona: true } && !Pytanie.Potwierdz(this, T("Wpisane zmiany nie są zapisane. Wyjść bez zapisywania?", "Your changes are not saved. Leave without saving?"), T("Wyjdź", "Leave")))
+        if (ask && _page is { HasChanges: true } && !QuestionDialog.Confirm(this, T("Wpisane zmiany nie są zapisane. Wyjść bez zapisywania?", "Your changes are not saved. Leave without saving?"), T("Wyjdź", "Leave")))
         {
-            nowa.Dispose();
+            next.Dispose();
             return false;
         }
-        Strona? stara = _strona;
-        // Klikniety przycisk jest na starym ekranie, wiec niszczymy go dopiero po zakonczeniu obslugi klikniecia.
-        _strona = null;
-        stara?.Hide();
-        Wstaw(nowa);
-        if (stara != null)
+        Page? old = _page;
+        // The clicked button is on the old page, so the page is destroyed only after the click has been handled.
+        _page = null;
+        old?.Hide();
+        InsertPage(next);
+        if (old != null)
         {
-            stara.Porzucona();
-            BeginInvoke(stara.Dispose);
+            old.OnAbandoned();
+            BeginInvoke(old.Dispose);
         }
         return true;
     }
 
-    /// <summary>Klikniecie w licznik: lista samych wlaczonych tuneli.</summary>
-    private void PokazWlaczone()
+    /// <summary>Click on the counter: a list of active tunnels only.</summary>
+    private void ShowActive()
     {
-        IOkno o = this;
-        if (_strona is not StronaTuneli)
+        IMainWindow o = this;
+        if (_page is not TunnelListPage)
         {
-            PokazGlowna();
-            if (_strona is not StronaTuneli) return;
+            ShowHome();
+            if (_page is not TunnelListPage) return;
         }
-        (o.Filtr, o.Szukane) = (Filtr.Wlaczone, "");
-        (_strona as StronaTuneli)!.ZmienionoFiltr();
+        (o.Filter, o.SearchText) = (ListFilter.Active, "");
+        (_page as TunnelListPage)!.FilterChanged();
     }
 
-    /// <summary>Nowo dodany tunel nie moze zniknac za filtrem.</summary>
-    private void PokazCalaListe()
+    /// <summary>A newly added tunnel must not disappear behind a filter.</summary>
+    private void ShowFullList()
     {
-        IOkno o = this;
-        (o.Filtr, o.Szukane) = (Filtr.Wszystkie, "");
+        IMainWindow o = this;
+        (o.Filter, o.SearchText) = (ListFilter.All, "");
     }
 
-    private void PokazGlowna(bool pytaj = true) => Przejdz(Glowna(), pytaj);
+    private void ShowHome(bool ask = true) => Navigate(HomePage(), ask);
 
-    private void PokazPomoc()
+    private void ShowHelp()
     {
-        if (_strona is not StronaPomocy) Przejdz(new StronaPomocy(() => PokazGlowna(), s => Przejdz(s)));
+        if (_page is not HelpPage) Navigate(new HelpPage(() => ShowHome(), s => Navigate(s)));
     }
 
-    public void PokazUstawienia()
+    public void ShowSettings()
     {
-        if (_strona is StronaUstawien) return;
-        Przejdz(new StronaUstawien(this));
-        Task.Run(StartZWindows.Wlaczony).ContinueWith(t => BeginInvoke(() =>
+        if (_page is SettingsPage) return;
+        Navigate(new SettingsPage(this));
+        Task.Run(WindowsStartup.IsEnabled).ContinueWith(t => BeginInvoke(() =>
         {
-            _startZWindows = t is { IsCompletedSuccessfully: true, Result: true };
-            (_strona as StronaUstawien)?.OdswiezTeraz();
+            _startsWithWindows = t is { IsCompletedSuccessfully: true, Result: true };
+            (_page as SettingsPage)?.RefreshNow();
         }));
     }
 
-    /// <summary>Wyciaga okno z zasobnika albo spod innych okien.</summary>
-    private void Pokaz()
+    /// <summary>Brings the window up from the tray or from behind other windows.</summary>
+    private void BringUp()
     {
-        _zasobnik?.ZamknijDymek();
+        _tray?.ClosePopup();
         ShowInTaskbar = true;
-        _wolnoPokazac = true;
+        _canShow = true;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
-        Odswiez();
-        _blokada?.Fokus();
+        RefreshState();
+        _lockPage?.FocusField();
     }
 
-    private static void OtworzAdres(string adres)
+    private static void OpenUrl(string address)
     {
-        try { Process.Start(new ProcessStartInfo(adres) { UseShellExecute = true }); }
-        catch (Exception e) { Pytanie.Ostrzez(null, T($"Nie udało się otworzyć przeglądarki ({e.Message}).\nAdres: {adres}", $"Could not open the browser ({e.Message}).\nAddress: {adres}")); }
+        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
+        catch (Exception e) { QuestionDialog.ShowWarning(null, T($"Nie udało się otworzyć przeglądarki ({e.Message}).\nAdres: {address}", $"Could not open the browser ({e.Message}).\nAddress: {address}")); }
     }
 
-    private void Odswiez()
+    private void RefreshState()
     {
-        foreach (TunelProces t in _tunele) if (t.Faza != Faza.Polaczony) t.Kolizja = t.Pokrycie = "";
+        foreach (TunnelProcess t in _tunnels) if (t.Phase != TunnelPhase.Connected) t.CollisionText = t.OverlapText = "";
         if (Visible)
         {
-            if (!Zablokowane) _strona?.Odswiez();
-            _pasek.Odswiez();
+            if (!IsLocked) _page?.RefreshState();
+            _stripe.RefreshState();
         }
-        _zasobnik?.Odswiez(null);
+        _tray?.RefreshState(null);
     }
 
-    // IOkno
+    // IMainWindow
 
-    IReadOnlyList<TunelProces> IOkno.Tunele => _tunele;
-    private bool Zajety => _zajety || _przekazuje;
-    bool IOkno.Zajety => Zajety;
-    async void IOkno.Usun(TunelProces t) { if (WolnoZmieniac()) await Usun(t); }
-    void IOkno.Dodaj() { if (WolnoZmieniac()) Dodaj(); }
-    void IOkno.Importuj() { if (WolnoZmieniac()) Importuj(); }
-    bool IOkno.SzczegolyRozwiniete { get; set; }
-    string IOkno.TekstDziennika => string.Join("\r\n", _linie);
+    IReadOnlyList<TunnelProcess> IMainWindow.Tunnels => _tunnels;
+    private bool IsBusy => _busy || _handingOver;
+    bool IMainWindow.IsBusy => IsBusy;
+    async void IMainWindow.Remove(TunnelProcess t) { if (AllowChanges()) await Remove(t); }
+    void IMainWindow.Add() { if (AllowChanges()) Add(); }
+    void IMainWindow.Import() { if (AllowChanges()) Import(); }
+    bool IMainWindow.DetailsExpanded { get; set; }
+    string IMainWindow.LogText => string.Join("\r\n", _lines);
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public TunelProces? Zaznaczony
+    public TunnelProcess? SelectedTunnel
     {
-        get => _zaznaczony;
-        set { if (_zaznaczony == value) return; _zaznaczony = value; Odswiez(); }
+        get => _selected;
+        set { if (_selected == value) return; _selected = value; RefreshState(); }
     }
 
-    async void IOkno.Przelacz(TunelProces t)
+    async void IMainWindow.Toggle(TunnelProcess t)
     {
-        if (t.Aktywny ? WolnoRozlaczyc(t) : Wolno(Czynnosc.Laczenie, T($"Połączenie „{t.Profil.Nazwa}”", $"Connecting “{t.Profil.Nazwa}”"), t)) await Przelacz(t);
+        if (t.IsActive ? AllowDisconnect(t) : Allow(ProtectedAction.Connecting, T($"Połączenie „{t.Profile.Name}”", $"Connecting “{t.Profile.Name}”"), t)) await Toggle(t);
     }
 
-    private bool WolnoRozlaczyc(params TunelProces[] t) => t.Length == 0 || Wolno(Czynnosc.Rozlaczanie, t.Length == 1 && !Zablokowane ? T($"Rozłączenie „{t[0].Profil.Nazwa}”", $"Disconnecting “{t[0].Profil.Nazwa}”") : T("Rozłączenie tuneli", "Disconnecting tunnels"), t);
+    private bool AllowDisconnect(params TunnelProcess[] t) => t.Length == 0 || Allow(ProtectedAction.Disconnecting, t.Length == 1 && !IsLocked ? T($"Rozłączenie „{t[0].Profile.Name}”", $"Disconnecting “{t[0].Profile.Name}”") : T("Rozłączenie tuneli", "Disconnecting tunnels"), t);
 
-    async void IOkno.RozwiazKolizje(TunelProces t)
+    async void IMainWindow.ResolveCollision(TunnelProcess t)
     {
-        if (!Wolno(TrzebaPytac(Czynnosc.Rozlaczanie, t) || TrzebaPytac(Czynnosc.Laczenie, t), T("Ponowne połączenie tunelu", "Reconnecting the tunnel"))) return;
-        await Rozwiaz(t);
+        if (!Allow(MustAsk(ProtectedAction.Disconnecting, t) || MustAsk(ProtectedAction.Connecting, t), T("Ponowne połączenie tunelu", "Reconnecting the tunnel"))) return;
+        await Resolve(t);
     }
 
-    void IOkno.ZmienStart(TunelProces t, bool lacz)
+    void IMainWindow.SetAutoConnect(TunnelProcess t, bool connect)
     {
-        if (WolnoZmieniac() && (!lacz || WolnoAutostart(t.Profil.Id)))
+        if (AllowChanges() && (!connect || AllowAutostart(t.Profile.Id)))
         {
-            t.Profil.LaczPrzyStarcie = lacz;
-            if (!lacz) _ponawiane.Remove(t);
-            else t.Regula.Decyzja();   // zaznaczenie mowi, co bedzie przy starcie, a nie teraz
-            t.ZaufanaTeraz = "";
-            Zapisz();
+            t.Profile.ConnectAtStart = connect;
+            if (!connect) _retried.Remove(t);
+            else t.Rule.MarkManual();   // the check box says what happens at start, not now
+            t.TrustedNow = "";
+            Save();
         }
-        Odswiez();
+        RefreshState();
     }
 
-    void IOkno.ZmienUlubiony(TunelProces t, bool ulubiony)
+    void IMainWindow.SetFavorite(TunnelProcess t, bool favorite)
     {
-        t.Profil.Ulubiony = ulubiony;
-        Zapisz();
-        Odswiez();
+        t.Profile.IsFavorite = favorite;
+        Save();
+        RefreshState();
     }
 
-    async void IOkno.RozlaczWszystkie()
+    async void IMainWindow.DisconnectAll()
     {
-        string[] n = [.. _tunele.Where(t => t.Aktywny).Select(t => t.Profil.Nazwa)];
-        if (n.Length == 0 || n.Length > 1 && !Pytanie.Potwierdz(this, T($"Rozłączyć wszystkie włączone tunele ({n.Length})? {string.Join(", ", n)}.", $"Disconnect all active tunnels ({n.Length})? {string.Join(", ", n)}."), T("Rozłącz", "Disconnect"))) return;
-        await RozlaczWszystkieZaZgoda();
+        string[] n = [.. _tunnels.Where(t => t.IsActive).Select(t => t.Profile.Name)];
+        if (n.Length == 0 || n.Length > 1 && !QuestionDialog.Confirm(this, T($"Rozłączyć wszystkie włączone tunele ({n.Length})? {string.Join(", ", n)}.", $"Disconnect all active tunnels ({n.Length})? {string.Join(", ", n)}."), T("Rozłącz", "Disconnect"))) return;
+        await DisconnectAllWithConsent();
     }
 
-    Filtr IOkno.Filtr { get; set; }
-    string IOkno.Szukane { get; set; } = "";
-    bool IOkno.ListaSzczegolowa
+    ListFilter IMainWindow.Filter { get; set; }
+    string IMainWindow.SearchText { get; set; } = "";
+    bool IMainWindow.DetailedList
     {
-        get => _magazyn.Ustawienia.ListaSzczegolowa;
-        set { _magazyn.Ustawienia.ListaSzczegolowa = value; Zapisz(); }
+        get => _store.Settings.DetailedList;
+        set { _store.Settings.DetailedList = value; Save(); }
     }
 
-    // Ustawienia
+    // Settings
 
-    Ustawienia StronaUstawien.IUstawienia.Ustawienia => _magazyn.Ustawienia;
-    bool StronaUstawien.IUstawienia.StartZWindows => _startZWindows;
-    bool StronaUstawien.IUstawienia.JestKarta => InstalatorKarty.Znajdz() != null;
-    bool StronaUstawien.IUstawienia.KartaZajeta => _tunele.Any(t => t.Aktywny && t.Profil.Vxlan != null);
-    bool StronaUstawien.IUstawienia.Zajety => Zajety;
-    StronaUstawien.TunelProcesInfo? StronaUstawien.IUstawienia.Wybrany => _zaznaczony is { } t ? new(t.Profil.Nazwa, t.Aktywny) : null;
-    List<string> StronaUstawien.IUstawienia.TuneleAplikacji => TunelAplikacji.Dzialajace();
-    void StronaUstawien.IUstawienia.Wroc() => PokazGlowna();
+    AppSettings SettingsPage.ISettingsHost.Settings => _store.Settings;
+    bool SettingsPage.ISettingsHost.StartsWithWindows => _startsWithWindows;
+    bool SettingsPage.ISettingsHost.HasAdapter => AdapterInstaller.Find() != null;
+    bool SettingsPage.ISettingsHost.IsAdapterBusy => _tunnels.Any(t => t.IsActive && t.Profile.Vxlan != null);
+    bool SettingsPage.ISettingsHost.IsBusy => IsBusy;
+    SettingsPage.TunnelProcessInfo? SettingsPage.ISettingsHost.SelectedInfo => _selected is { } t ? new(t.Profile.Name, t.IsActive) : null;
+    List<string> SettingsPage.ISettingsHost.AppTunnels => WireGuardAppTunnels.Running();
+    void SettingsPage.ISettingsHost.GoBack() => ShowHome();
 
-    async void StronaUstawien.IUstawienia.UstawStartZWindows(bool wlacz)
+    async void SettingsPage.ISettingsHost.SetStartWithWindows(bool enable)
     {
-        if (await Wykonaj(() => StartZWindows.Ustaw(wlacz, Dziennik))) _startZWindows = wlacz;
-        else Pytanie.Ostrzez(this, T("Nie udało się zmienić startu z Windows. Szczegóły są w dzienniku.", "Could not change starting with Windows. See the log for details."));
-        (_strona as StronaUstawien)?.OdswiezTeraz();
+        if (await RunBusy(() => WindowsStartup.Set(enable, Log))) _startsWithWindows = enable;
+        else QuestionDialog.ShowWarning(this, T("Nie udało się zmienić startu z Windows. Szczegóły są w dzienniku.", "Could not change starting with Windows. See the log for details."));
+        (_page as SettingsPage)?.RefreshNow();
     }
 
-    public void ZmienionoUstawienia(bool motyw)
+    public void SettingsChanged(bool theme)
     {
-        Zapisz();
-        if (motyw) Przebuduj();
+        Save();
+        if (theme) Rebuild();
     }
 
-    async void StronaUstawien.IUstawienia.ZmienKarte(bool zaloz)
+    async void SettingsPage.ISettingsHost.ChangeAdapter(bool create)
     {
-        if (_zajety) return;
-        if (!zaloz && !Pytanie.Potwierdz(this, T("Usunąć kartę VXLAN z Windows? Można ją potem założyć od nowa.", "Remove the VXLAN adapter from Windows? You can create it again later."), T("Usuń kartę", "Remove adapter"), true)) return;
-        if (!await Wykonaj(() => { if (zaloz) InstalatorKarty.Zaloz(Dziennik); else InstalatorKarty.Usun(Dziennik); }))
-            Pytanie.Ostrzez(this, T("Nie udało się. Szczegóły są w dzienniku.", "That did not work. See the log for details."));
-        (_strona as StronaUstawien)?.OdswiezTeraz();
+        if (_busy) return;
+        if (!create && !QuestionDialog.Confirm(this, T("Usunąć kartę VXLAN z Windows? Można ją potem założyć od nowa.", "Remove the VXLAN adapter from Windows? You can create it again later."), T("Usuń kartę", "Remove adapter"), true)) return;
+        if (!await RunBusy(() => { if (create) AdapterInstaller.Create(Log); else AdapterInstaller.Remove(Log); }))
+            QuestionDialog.ShowWarning(this, T("Nie udało się. Szczegóły są w dzienniku.", "That did not work. See the log for details."));
+        (_page as SettingsPage)?.RefreshNow();
     }
 
-    async void StronaUstawien.IUstawienia.ZabijWybrany()
+    async void SettingsPage.ISettingsHost.KillSelected()
     {
-        if (_zaznaczony is { Aktywny: true } t && WolnoRozlaczyc(t)) await Rozlacz(t, sila: true);
-        (_strona as StronaUstawien)?.OdswiezTeraz();
+        if (_selected is { IsActive: true } t && AllowDisconnect(t)) await Disconnect(t, force: true);
+        (_page as SettingsPage)?.RefreshNow();
     }
 
-    async void StronaUstawien.IUstawienia.ZabijWszystkie()
+    async void SettingsPage.ISettingsHost.KillAll()
     {
-        if (!_zajety && WolnoRozlaczyc([.. _tunele.Where(t => t.Aktywny)])) await ZabijWszystkie();
-        (_strona as StronaUstawien)?.OdswiezTeraz();
+        if (!_busy && AllowDisconnect([.. _tunnels.Where(t => t.IsActive)])) await KillAll();
+        (_page as SettingsPage)?.RefreshNow();
     }
 
-    async void StronaUstawien.IUstawienia.ZatrzymajAplikacji(string nazwa)
+    async void SettingsPage.ISettingsHost.StopAppTunnel(string name)
     {
-        if (_zajety || !Pytanie.Potwierdz(this, T($"Zatrzymać tunel „{nazwa}” aplikacji WireGuard? Jeśli nie zareaguje w 10 sekund, jego proces zostanie zakończony siłą.", $"Stop the WireGuard app tunnel “{nazwa}”? If it does not respond within 10 seconds, its process will be killed."), T("Zatrzymaj", "Stop"), true)) return;
-        if (!await Wykonaj(() => TunelAplikacji.Zatrzymaj(nazwa, Dziennik))) Pytanie.Ostrzez(this, T("Nie udało się zatrzymać tunelu. Szczegóły są w dzienniku.", "Could not stop the tunnel. See the log for details."));
-        (_strona as StronaUstawien)?.OdswiezTeraz();
+        if (_busy || !QuestionDialog.Confirm(this, T($"Zatrzymać tunel „{name}” aplikacji WireGuard? Jeśli nie zareaguje w 10 sekund, jego proces zostanie zakończony siłą.", $"Stop the WireGuard app tunnel “{name}”? If it does not respond within 10 seconds, its process will be killed."), T("Zatrzymaj", "Stop"), true)) return;
+        if (!await RunBusy(() => WireGuardAppTunnels.Stop(name, Log))) QuestionDialog.ShowWarning(this, T("Nie udało się zatrzymać tunelu. Szczegóły są w dzienniku.", "Could not stop the tunnel. See the log for details."));
+        (_page as SettingsPage)?.RefreshNow();
     }
 }

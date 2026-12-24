@@ -3,7 +3,7 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Utworzenie karty, jej MTU i metryka oraz regula zapory wymagaja administratora. -->
+        <!-- Creating the adapter, its MTU and metric, and the firewall rule need administrator rights. -->
         <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
       </requestedPrivileges>
     </security>

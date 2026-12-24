@@ -1,416 +1,416 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Net;
 using System.Reflection;
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Networking;
 using FrogVXLAN.WireGuard;
-using FrogVXLAN.Zabezpieczenia;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Security;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Dodawanie i zmiana tunelu: konfiguracja WireGuard oraz VXLAN jako dodatek.</summary>
-internal sealed class StronaTunelu : Strona
+/// <summary>Adding and editing a tunnel: the WireGuard configuration and VXLAN as an extra.</summary>
+internal sealed class TunnelEditPage : Page
 {
-    private readonly Profil _profil;
-    private readonly bool _nowy;
-    private readonly Func<string, bool> _zajeta;
-    private readonly Action<Profil> _zapisano;
-    private readonly Action _wroc;
-    private readonly Zgody _zgody;
-    private readonly Opcja[] _wyjatek;
-    private readonly Przycisk _pokaz;
-    private List<string> _klucze = [];
-    private bool _jawne;
-    private readonly Pole _nazwa, _tekst, _vtep, _vni, _port, _mtu, _most, _interfejs;
-    private readonly PoleWyboru _start, _wlaczVxlan, _tylko;
-    private string _poczatek;
+    private readonly TunnelProfile _profile;
+    private readonly bool _isNew;
+    private readonly Func<string, bool> _isTaken;
+    private readonly Action<TunnelProfile> _onSaved;
+    private readonly Action _goBack;
+    private readonly EditPermissions _permissions;
+    private readonly OptionButton[] _overrideOptions;
+    private readonly ActionButton _showButton;
+    private List<string> _keys = [];
+    private bool _keysShown;
+    private readonly TextField _name, _text, _vtep, _vni, _port, _mtu, _bridge, _interface;
+    private readonly CheckOption _atStart, _useVxlan, _onlyVxlan;
+    private string _initial;
 
-    /// <param name="zajeta">Czy nazwe ma juz inny tunel.</param>
-    public StronaTunelu(Profil? stary, Func<string, bool> zajeta, Zgody zgody, Action<Profil> zapisano, Action wroc)
+    /// <param name="isTaken">Whether another tunnel already has this name.</param>
+    public TunnelEditPage(TunnelProfile? old, Func<string, bool> isTaken, EditPermissions permissions, Action<TunnelProfile> onSaved, Action goBack)
     {
-        _nowy = stary == null;
-        (_profil, _zajeta, _zgody, _zapisano, _wroc) = (stary ?? new Profil(), zajeta, zgody, zapisano, wroc);
-        Konfiguracja v = _profil.Vxlan ?? new Konfiguracja();
-        _nazwa = new Pole(_profil.Nazwa);
-        _nazwa.Wnetrze.MaxLength = 32;
-        _start = new PoleWyboru(T("Łącz przy starcie programu", "Connect when the program starts"), _profil.LaczPrzyStarcie);
-        _tekst = new Pole(_profil.MaWireGuard ? UkrywanieKluczy.Ukryj(_profil.Tekst, out _klucze) : "", 10, podpowiedz: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…") { Tajne = true };
-        _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => PokazKlucze(!_jawne));
-        _pokaz.Visible = _profil.MaWireGuard;
-        _wlaczVxlan = new PoleWyboru(T("Dołącz VXLAN", "Add VXLAN"), _profil.Vxlan != null);
-        _vtep = new Pole(v.Vtep);
-        _vni = new Pole(v.Vni.ToString());
-        _port = new Pole(v.Port.ToString());
-        _mtu = new Pole(v.Mtu.ToString());
-        _most = new Pole(_profil.Most);
-        _interfejs = new Pole(_profil.InterfejsWg);
-        _tylko = new PoleWyboru(T("Przez WireGuard przesyłaj tylko VXLAN, pomiń pozostałe AllowedIPs", "Send only VXLAN through WireGuard, skip other AllowedIPs"), _profil.TylkoVxlan);
+        _isNew = old == null;
+        (_profile, _isTaken, _permissions, _onSaved, _goBack) = (old ?? new TunnelProfile(), isTaken, permissions, onSaved, goBack);
+        VxlanSettings v = _profile.Vxlan ?? new VxlanSettings();
+        _name = new TextField(_profile.Name);
+        _name.Inner.MaxLength = 32;
+        _atStart = new CheckOption(T("Łącz przy starcie programu", "Connect when the program starts"), _profile.ConnectAtStart);
+        _text = new TextField(_profile.HasWireGuard ? KeyMasking.Mask(_profile.ConfigText, out _keys) : "", 10, placeholder: "[Interface]\nPrivateKey = …\nAddress = …\n\n[Peer]\n…") { IsSecret = true };
+        _showButton = new ActionButton(T("Pokaż klucze", "Show keys"), () => ShowKeys(!_keysShown));
+        _showButton.Visible = _profile.HasWireGuard;
+        _useVxlan = new CheckOption(T("Dołącz VXLAN", "Add VXLAN"), _profile.Vxlan != null);
+        _vtep = new TextField(v.Vtep);
+        _vni = new TextField(v.Vni.ToString());
+        _port = new TextField(v.Port.ToString());
+        _mtu = new TextField(v.Mtu.ToString());
+        _bridge = new TextField(_profile.Bridge);
+        _interface = new TextField(_profile.WireGuardInterface);
+        _onlyVxlan = new CheckOption(T("Przez WireGuard przesyłaj tylko VXLAN, pomiń pozostałe AllowedIPs", "Send only VXLAN through WireGuard, skip other AllowedIPs"), _profile.OnlyVxlan);
 
-        var vxlan = new Karta(new Kolumny(Podpisane(T("Adres routera w tunelu", "Router address in the tunnel"), _vtep), Podpisane("VNI", _vni), Podpisane(T("Port UDP", "UDP port"), _port),
-            Podpisane(T("MTU karty (0 = dobierz)", "Adapter MTU (0 = automatic)"), _mtu), Podpisane(T("Most na MikroTiku", "Bridge on MikroTik"), _most), Podpisane(T("WireGuard na MikroTiku", "WireGuard on MikroTik"), _interfejs)), _tylko);
-        _wlaczVxlan.CheckedChanged += (_, _) =>
+        var vxlan = new Card(new ColumnLayout(Labeled(T("Adres routera w tunelu", "Router address in the tunnel"), _vtep), Labeled("VNI", _vni), Labeled(T("Port UDP", "UDP port"), _port),
+            Labeled(T("MTU karty (0 = dobierz)", "Adapter MTU (0 = automatic)"), _mtu), Labeled(T("Most na MikroTiku", "Bridge on MikroTik"), _bridge), Labeled(T("WireGuard na MikroTiku", "WireGuard on MikroTik"), _interface)), _onlyVxlan);
+        _useVxlan.CheckedChanged += (_, _) =>
         {
-            vxlan.Pomijaj(!_wlaczVxlan.Checked);
-            ZgadnijRouter();
+            vxlan.Skip(!_useVxlan.Checked);
+            GuessRouter();
         };
-        _tekst.Wnetrze.Leave += (_, _) => ZgadnijRouter();
-        vxlan.Pomijaj(!_wlaczVxlan.Checked);
+        _text.Inner.Leave += (_, _) => GuessRouter();
+        vxlan.Skip(!_useVxlan.Checked);
 
-        _wyjatek = [.. new[] { T("jak w ustawieniach", "as in settings"), T("zawsze pytaj", "always ask"), T("nie pytaj", "do not ask") }.Select((n, i) => new Opcja(n, i == (int)(zgody.Wyjatek ?? 0)))];
-        var wyjatek = new Rzad([new Napis(T("PIN przy łączeniu i rozłączaniu:", "PIN for connecting and disconnecting:"), 14, 0, Opis), .. _wyjatek]) { Odstep = 16 };
-        wyjatek.Pomijaj(zgody.Wyjatek == null);
+        _overrideOptions = [.. new[] { T("jak w ustawieniach", "as in settings"), T("zawsze pytaj", "always ask"), T("nie pytaj", "do not ask") }.Select((n, i) => new OptionButton(n, i == (int)(permissions.Override ?? 0)))];
+        var overrides = new RowLayout([new TextLabel(T("PIN przy łączeniu i rozłączaniu:", "PIN for connecting and disconnecting:"), 14, 0, Muted), .. _overrideOptions]) { Gap = 16 };
+        overrides.Skip(permissions.Override == null);
 
-        Arkusz(_nowy ? T("Dodaj tunel", "Add tunnel") : T("Zmień tunel", "Edit tunnel"), wroc,
-            new Kolumny(Podpisane(T("Nazwa", "Name"), _nazwa), new Stos(_start) { Padding = new Padding(0, 0, 0, S(7)) }), wyjatek,
-            new Rzad(new Napis(T("Konfiguracja WireGuard", "WireGuard configuration"), 14, 1), new Rozpychacz(), _pokaz, new Przycisk(T("Wczytaj z pliku…", "Load from file…"), ZPliku)),
-            _tekst, new Napis(T("Puste pole oznacza sam VXLAN, bez szyfrowania.", "An empty field means VXLAN only, without encryption."), 12, 0, Opis), _wlaczVxlan, vxlan,
-            new Rzad(new Rozpychacz(), new Przycisk(T("Anuluj", "Cancel"), wroc), new Przycisk(T("Zapisz", "Save"), Zapisz, Rodzaj.Glowny)));
-        _poczatek = Stan;
+        BuildSheet(_isNew ? T("Dodaj tunel", "Add tunnel") : T("Zmień tunel", "Edit tunnel"), goBack,
+            new ColumnLayout(Labeled(T("Nazwa", "Name"), _name), new StackLayout(_atStart) { Padding = new Padding(0, 0, 0, S(7)) }), overrides,
+            new RowLayout(new TextLabel(T("Konfiguracja WireGuard", "WireGuard configuration"), 14, 1), new Spacer(), _showButton, new ActionButton(T("Wczytaj z pliku…", "Load from file…"), LoadFromFile)),
+            _text, new TextLabel(T("Puste pole oznacza sam VXLAN, bez szyfrowania.", "An empty field means VXLAN only, without encryption."), 12, 0, Muted), _useVxlan, vxlan,
+            new RowLayout(new Spacer(), new ActionButton(T("Anuluj", "Cancel"), goBack), new ActionButton(T("Zapisz", "Save"), Save, ButtonKind.Primary)));
+        _initial = FormState;
     }
 
-    private string Stan => string.Join('\u0001', _nazwa.Wartosc, Tekst, _vtep.Wartosc, _vni.Wartosc, _port.Wartosc, _mtu.Wartosc, _most.Wartosc, _interfejs.Wartosc,
-        _start.Checked, _wlaczVxlan.Checked, _tylko.Checked, Wyjatek);
+    private string FormState => string.Join('\u0001', _name.Value, ConfigText, _vtep.Value, _vni.Value, _port.Value, _mtu.Value, _bridge.Value, _interface.Value,
+        _atStart.Checked, _useVxlan.Checked, _onlyVxlan.Checked, SelectedOverride);
 
-    private Wyjatek Wyjatek => (Wyjatek)Math.Max(0, Array.FindIndex(_wyjatek, o => o.Checked));
+    private ProtectionOverride SelectedOverride => (ProtectionOverride)Math.Max(0, Array.FindIndex(_overrideOptions, o => o.Checked));
 
-    public override bool Zmieniona => Stan != _poczatek;
+    public override bool HasChanges => FormState != _initial;
 
-    public override Strona Odtworz()
+    public override Page Recreate()
     {
-        var s = new StronaTunelu(_nowy ? null : _profil, _zajeta, _zgody, _zapisano, _wroc) { _poczatek = _poczatek };
-        foreach (var (z, do_) in new[] { (_nazwa, s._nazwa), (_tekst, s._tekst), (_vtep, s._vtep), (_vni, s._vni), (_port, s._port), (_mtu, s._mtu), (_most, s._most), (_interfejs, s._interfejs) })
-            do_.Wartosc = z.Wartosc;
-        (s._klucze, s._jawne) = (_klucze, _jawne);
-        s._pokaz.Ustaw(_jawne ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
-        s._pokaz.Visible = _klucze.Count > 0 || _jawne;
-        s._wyjatek[(int)Wyjatek].Checked = true;
-        (s._start.Checked, s._wlaczVxlan.Checked, s._tylko.Checked) = (_start.Checked, _wlaczVxlan.Checked, _tylko.Checked);
+        var s = new TunnelEditPage(_isNew ? null : _profile, _isTaken, _permissions, _onSaved, _goBack) { _initial = _initial };
+        foreach (var (z, into) in new[] { (_name, s._name), (_text, s._text), (_vtep, s._vtep), (_vni, s._vni), (_port, s._port), (_mtu, s._mtu), (_bridge, s._bridge), (_interface, s._interface) })
+            into.Value = z.Value;
+        (s._keys, s._keysShown) = (_keys, _keysShown);
+        s._showButton.SetText(_keysShown ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
+        s._showButton.Visible = _keys.Count > 0 || _keysShown;
+        s._overrideOptions[(int)SelectedOverride].Checked = true;
+        (s._atStart.Checked, s._useVxlan.Checked, s._onlyVxlan.Checked) = (_atStart.Checked, _useVxlan.Checked, _onlyVxlan.Checked);
         return s;
     }
 
-    private string Tekst => UkrywanieKluczy.Przywroc(_tekst.Wartosc, _klucze);
+    private string ConfigText => KeyMasking.Restore(_text.Value, _keys);
 
-    /// <summary>Zawsze, bo klucz mogl zostac wklejony albo wczytany z pliku bez "Pokaż klucze".</summary>
-    public override void Zablokowano()
+    /// <summary>Always, because a key may have been pasted or loaded from a file without "Show keys".</summary>
+    public override void OnLocked()
     {
-        PokazKlucze(false);
-        _pokaz.Visible = _klucze.Count > 0;
+        ShowKeys(false);
+        _showButton.Visible = _keys.Count > 0;
     }
 
-    private void PokazKlucze(bool jawne)
+    private void ShowKeys(bool shown)
     {
-        if (jawne && !_zgody.Klucze()) return;
-        string t = Tekst;
-        _jawne = jawne;
-        _tekst.Wartosc = jawne ? t : UkrywanieKluczy.Ukryj(t, out _klucze);
-        _pokaz.Ustaw(jawne ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
+        if (shown && !_permissions.Keys()) return;
+        string t = ConfigText;
+        _keysShown = shown;
+        _text.Value = shown ? t : KeyMasking.Mask(t, out _keys);
+        _showButton.SetText(shown ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
     }
 
-    private void ZgadnijRouter()
+    private void GuessRouter()
     {
-        if (!_wlaczVxlan.Checked || _vtep.Wartosc.Length > 0) return;
-        try { _vtep.Wartosc = Profil.ZgadnijVtep(KonfiguracjaWg.Parsuj(Tekst)); }
-        catch (FormatException) { /* konfiguracji jeszcze nie ma, blad pokaze zapis */ }
+        if (!_useVxlan.Checked || _vtep.Value.Length > 0) return;
+        try { _vtep.Value = TunnelProfile.GuessVtep(WireGuardConfig.Parse(ConfigText)); }
+        catch (FormatException) { /* there is no configuration yet; saving will show the error */ }
     }
 
-    private void ZPliku()
+    private void LoadFromFile()
     {
         using var d = new OpenFileDialog { Filter = T("Konfiguracja WireGuard (*.conf)|*.conf|Wszystkie pliki|*.*", "WireGuard configuration (*.conf)|*.conf|All files|*.*") };
         if (d.ShowDialog(FindForm()) != DialogResult.OK) return;
-        try { _tekst.Wartosc = File.ReadAllText(d.FileName).ReplaceLineEndings("\r\n"); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Pytanie.Ostrzez(this, e.Message); return; }
-        if (_nazwa.Wartosc.Length == 0) _nazwa.Wartosc = Path.GetFileNameWithoutExtension(d.FileName);
-        ZgadnijRouter();
+        try { _text.Value = File.ReadAllText(d.FileName).ReplaceLineEndings("\r\n"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { QuestionDialog.ShowWarning(this, e.Message); return; }
+        if (_name.Value.Length == 0) _name.Value = Path.GetFileNameWithoutExtension(d.FileName);
+        GuessRouter();
     }
 
-    private void Zapisz()
+    private void Save()
     {
-        string nazwa = _nazwa.Wartosc.Trim(), tekst = Tekst;
-        Konfiguracja? v = null;
-        if (_wlaczVxlan.Checked)
+        string name = _name.Value.Trim(), text = ConfigText;
+        VxlanSettings? v = null;
+        if (_useVxlan.Checked)
         {
-            if (!uint.TryParse(_vni.Wartosc, out uint vni)) vni = 0;   // zero odrzuci kontrola ponizej, z wlasciwym komunikatem
-            if (!int.TryParse(_port.Wartosc, out int port)) port = 0;
-            if (!int.TryParse(_mtu.Wartosc, out int mtu)) mtu = -1;
-            v = new() { Vtep = _vtep.Wartosc.Trim(), Vni = vni, Port = port, Mtu = mtu };
+            if (!uint.TryParse(_vni.Value, out uint vni)) vni = 0;   // the check below rejects zero, with the right message
+            if (!int.TryParse(_port.Value, out int port)) port = 0;
+            if (!int.TryParse(_mtu.Value, out int mtu)) mtu = -1;
+            v = new() { Vtep = _vtep.Value.Trim(), Vni = vni, Port = port, Mtu = mtu };
         }
-        if (_zajeta(nazwa)) { Pytanie.Ostrzez(this, T("Tunel o tej nazwie już jest.", "A tunnel with this name already exists.")); return; }
-        if (Profil.Sprawdz(nazwa, tekst, v) is { } blad) { Pytanie.Ostrzez(this, blad); return; }
-        if (!_zgody.Zmiany() || !_zgody.ZmienWyjatek(_profil.Id, Wyjatek) || _start.Checked && !_profil.LaczPrzyStarcie && !_zgody.Autostart(_profil.Id)) return;
-        try { _profil.Tekst = tekst; }
-        catch (System.Security.Cryptography.CryptographicException e) { Pytanie.Ostrzez(this, T("Windows nie zaszyfrował klucza: ", "Windows could not encrypt the key: ") + e.Message); return; }
-        _profil.Nazwa = nazwa;
-        _profil.Vxlan = v;
-        _profil.TylkoVxlan = _tylko.Checked;
-        _profil.Most = _most.Wartosc.Trim();
-        _profil.InterfejsWg = _interfejs.Wartosc.Trim();
-        _profil.LaczPrzyStarcie = _start.Checked;
-        _zapisano(_profil);
+        if (_isTaken(name)) { QuestionDialog.ShowWarning(this, T("Tunel o tej nazwie już jest.", "A tunnel with this name already exists.")); return; }
+        if (TunnelProfile.Validate(name, text, v) is { } error) { QuestionDialog.ShowWarning(this, error); return; }
+        if (!_permissions.Changes() || !_permissions.SetOverride(_profile.Id, SelectedOverride) || _atStart.Checked && !_profile.ConnectAtStart && !_permissions.Autostart(_profile.Id)) return;
+        try { _profile.ConfigText = text; }
+        catch (System.Security.Cryptography.CryptographicException e) { QuestionDialog.ShowWarning(this, T("Windows nie zaszyfrował klucza: ", "Windows could not encrypt the key: ") + e.Message); return; }
+        _profile.Name = name;
+        _profile.Vxlan = v;
+        _profile.OnlyVxlan = _onlyVxlan.Checked;
+        _profile.Bridge = _bridge.Value.Trim();
+        _profile.WireGuardInterface = _interface.Value.Trim();
+        _profile.ConnectAtStart = _atStart.Checked;
+        _onSaved(_profile);
     }
 }
 
-/// <summary>Konfiguracja wlaczonego tunelu. Zmienic jej wtedy nie mozna, ale obejrzec i skopiowac tak.</summary>
-internal sealed class StronaPodgladu : Strona
+/// <summary>The configuration of an active tunnel. It cannot be changed then, but it can be viewed and copied.</summary>
+internal sealed class PreviewPage : Page
 {
-    private readonly (string Nazwa, string Tekst, Zgody Zgody, Action Wroc) _d;
-    private readonly Pole _pole;
-    private readonly Przycisk _pokaz;
-    private bool _jawne;
+    private readonly (string Name, string Text, EditPermissions Permissions, Action GoBack) _d;
+    private readonly TextField _field;
+    private readonly ActionButton _showButton;
+    private bool _keysShown;
 
-    public StronaPodgladu(string nazwa, string tekst, Zgody zgody, Action wroc)
+    public PreviewPage(string name, string text, EditPermissions permissions, Action goBack)
     {
-        _d = (nazwa, tekst, zgody, wroc);
-        _pole = new Pole("", 16, tylkoOdczyt: true) { Tajne = true };
-        _pole.Wnetrze.AccessibleName = T("Konfiguracja WireGuard", "WireGuard configuration");
-        _pokaz = new Przycisk(T("Pokaż klucze", "Show keys"), () => { if (_jawne || _d.Zgody.Klucze()) Pokaz(!_jawne); });
-        Przycisk? kopiuj = null;
-        kopiuj = new Przycisk(T("Kopiuj", "Copy"), () =>
+        _d = (name, text, permissions, goBack);
+        _field = new TextField("", 16, readOnly: true) { IsSecret = true };
+        _field.Inner.AccessibleName = T("Konfiguracja WireGuard", "WireGuard configuration");
+        _showButton = new ActionButton(T("Pokaż klucze", "Show keys"), () => { if (_keysShown || _d.Permissions.Keys()) ShowKeys(!_keysShown); });
+        ActionButton? copy = null;
+        copy = new ActionButton(T("Kopiuj", "Copy"), () =>
         {
-            try { KopiujTajne(_pole.Wartosc); kopiuj!.Ustaw(T("Skopiowano", "Copied")); }
-            catch (System.Runtime.InteropServices.ExternalException) { _pole.Wnetrze.SelectAll(); _pole.Wnetrze.Focus(); }   // schowek zajety przez inny program
-        }, Rodzaj.Zwykly, Ikona.Kopiuj);
-        Arkusz(T("Konfiguracja · ", "Configuration · ") + nazwa, wroc, new Rzad(new Napis(T("Tunel jest włączony. Żeby coś zmienić, najpierw go rozłącz.", "The tunnel is on. Disconnect it first to make changes."), 14, 0, Opis), new Rozpychacz(), _pokaz, kopiuj), _pole);
-        Pokaz(false);
+            try { CopySecret(_field.Value); copy!.SetText(T("Skopiowano", "Copied")); }
+            catch (System.Runtime.InteropServices.ExternalException) { _field.Inner.SelectAll(); _field.Inner.Focus(); }   // clipboard used by another program
+        }, ButtonKind.Normal, Glyph.Copy);
+        BuildSheet(T("Konfiguracja · ", "Configuration · ") + name, goBack, new RowLayout(new TextLabel(T("Tunel jest włączony. Żeby coś zmienić, najpierw go rozłącz.", "The tunnel is on. Disconnect it first to make changes."), 14, 0, Muted), new Spacer(), _showButton, copy), _field);
+        ShowKeys(false);
     }
 
-    public override void Zablokowano() => Pokaz(false);
+    public override void OnLocked() => ShowKeys(false);
 
-    private void Pokaz(bool jawne)
+    private void ShowKeys(bool shown)
     {
-        _jawne = jawne;
-        _pole.Wartosc = jawne ? _d.Tekst.ReplaceLineEndings("\r\n") : UkrywanieKluczy.Ukryj(_d.Tekst, out _);
-        _pokaz.Ustaw(jawne ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
+        _keysShown = shown;
+        _field.Value = shown ? _d.Text.ReplaceLineEndings("\r\n") : KeyMasking.Mask(_d.Text, out _);
+        _showButton.SetText(shown ? T("Ukryj klucze", "Hide keys") : T("Pokaż klucze", "Show keys"));
     }
 
-    public override Strona Odtworz()
+    public override Page Recreate()
     {
-        var s = new StronaPodgladu(_d.Nazwa, _d.Tekst, _d.Zgody, _d.Wroc);
-        s.Pokaz(_jawne);
+        var s = new PreviewPage(_d.Name, _d.Text, _d.Permissions, _d.GoBack);
+        s.ShowKeys(_keysShown);
         return s;
     }
 }
 
-internal enum Decyzja { RozlaczInne, TylkoAdresy, MimoTo }
+internal enum CollisionDecision { DisconnectOthers, HostsOnly, Anyway }
 
-/// <summary>Sieci nowego tunelu nachodza na cos, co juz dziala. Pyta, co z tym zrobic.</summary>
-internal sealed class StronaKolizji : Strona
+/// <summary>The new tunnel's networks overlap something already running. Asks what to do about it.</summary>
+internal sealed class CollisionPage : Page
 {
-    private readonly (string Nazwa, List<Kolizja> Kolizje, List<IPAddress> Propozycje, Func<List<IPAddress>, string?> Sprawdz, bool Cala) _dane;
-    private readonly TaskCompletionSource<(Decyzja, List<IPAddress>)?> _wynik;
-    private readonly Opcja _rozlacz, _adresy, _mimo;
-    private readonly Pole _lista;
+    private readonly (string Name, List<RouteCollision> Collisions, List<IPAddress> Suggestions, Func<List<IPAddress>, string?> Validate, bool WholeNetwork) _data;
+    private readonly TaskCompletionSource<(CollisionDecision, List<IPAddress>)?> _result;
+    private readonly OptionButton _disconnect, _addresses, _anyway;
+    private readonly TextField _list;
 
-    /// <summary>Null = uzytkownik zrezygnowal.</summary>
-    public Task<(Decyzja Decyzja, List<IPAddress> Adresy)?> Wynik => _wynik.Task;
+    /// <summary>Null = the user gave up.</summary>
+    public Task<(CollisionDecision Decision, List<IPAddress> Addresses)?> Result => _result.Task;
 
-    /// <param name="sprawdz">Zwraca opis bledu dla wpisanych adresow albo null.</param>
-    /// <param name="cala">Zaznacz na poczatku cala siec przez tunel.</param>
-    public StronaKolizji(string nazwa, List<Kolizja> kolizje, List<IPAddress> propozycje, Func<List<IPAddress>, string?> sprawdz, bool cala)
-        : this((nazwa, kolizje, propozycje, sprawdz, cala), new(TaskCreationOptions.RunContinuationsAsynchronously)) { }
+    /// <param name="validate">Returns an error description for the entered addresses, or null.</param>
+    /// <param name="wholeNetwork">Initially select the whole network through the tunnel.</param>
+    public CollisionPage(string name, List<RouteCollision> collisions, List<IPAddress> suggestions, Func<List<IPAddress>, string?> validate, bool wholeNetwork)
+        : this((name, collisions, suggestions, validate, wholeNetwork), new(TaskCreationOptions.RunContinuationsAsynchronously)) { }
 
-    private StronaKolizji((string Nazwa, List<Kolizja> Kolizje, List<IPAddress> Propozycje, Func<List<IPAddress>, string?> Sprawdz, bool Cala) dane, TaskCompletionSource<(Decyzja, List<IPAddress>)?> wynik)
+    private CollisionPage((string Name, List<RouteCollision> Collisions, List<IPAddress> Suggestions, Func<List<IPAddress>, string?> Validate, bool WholeNetwork) data, TaskCompletionSource<(CollisionDecision, List<IPAddress>)?> result)
     {
-        (_dane, _wynik) = (dane, wynik);
-        string[] inne = [.. dane.Kolizje.Select(k => k.Zajeta.Karta).Distinct().Select(Kolizje.BezPrzedrostka)];
-        bool dasie = dane.Kolizje.All(k => k.DaSieRozlaczyc), lokalne = dane.Kolizje.All(k => k.ZSieciaLokalna);
-        _adresy = new Opcja(lokalne ? T("Przez tunel kieruj tylko te adresy (/32):", "Send only these addresses (/32) through the tunnel:") : T($"Zostaw oba. Przez „{dane.Nazwa}” kieruj tylko te adresy (/32):", $"Keep both. Send only these addresses (/32) through “{dane.Nazwa}”:"), !dane.Cala);   // rozlaczenie dzialajacego tunelu tylko po swiadomym wyborze
-        _rozlacz = new Opcja(dasie ? T($"Rozłącz {string.Join(", ", inne.Select(i => $"„{i}”"))} i połącz „{dane.Nazwa}”", $"Disconnect {string.Join(", ", inne.Select(i => $"“{i}”"))} and connect “{dane.Nazwa}”") : T("Rozłącz drugą stronę (niemożliwe, to nie tylko tunele WireGuard)", "Disconnect the other side (not possible, it is not only WireGuard tunnels)")) { Enabled = dasie };
-        _mimo = new Opcja(lokalne ? T("Całą sieć przez tunel, jak w aplikacji WireGuard", "The whole network through the tunnel, as in the WireGuard app") : T("Połącz mimo to", "Connect anyway"), dane.Cala);
-        _lista = new Pole(string.Join("\r\n", dane.Propozycje), 4);
-        _lista.Wnetrze.AccessibleName = T("Adresy, po jednym w wierszu", "Addresses, one per line");
-        _lista.Wnetrze.Enter += (_, _) => _adresy.Checked = true;
-        static Napis O(string t) => new(t, 12, 0, Opis);
-        // Opcje musza lezec bezposrednio w jednym panelu: w osobnych Windows uznalby je za osobne wybory.
-        Control[] wybor = lokalne
-            ? [_mimo, O(T("Urządzenia o tych adresach podłączone lokalnie mogą być niedostępne, dopóki tunel działa. Program zapamięta ten wybór i następnym razem nie zapyta.", "Local devices with these addresses may be unreachable while the tunnel is on. The program remembers this choice and will not ask next time.")),
-                _adresy, _lista, O(T("Jeden adres w wierszu. Reszta tej sieci zostaje na karcie sieciowej.", "One address per line. The rest of this network stays on the network adapter."))]
-            : [_adresy, _lista, O(T("Jeden adres w wierszu. Ten wybór nie rozłącza niczego.", "One address per line. This choice does not disconnect anything.")), _rozlacz, _mimo];
-        Arkusz(T("Sieci się pokrywają", "Networks overlap"), Rezygnuj, [new Napis(string.Join("\n\n", dane.Kolizje.Select(k => k.Opis)), 14, 0, Opis), .. wybor,
-            new Rzad(new Rozpychacz(), new Przycisk(T("Anuluj", "Cancel"), Rezygnuj), new Przycisk(T("Połącz", "Connect"), Zatwierdz, Rodzaj.Glowny))]);
+        (_data, _result) = (data, result);
+        string[] others = [.. data.Collisions.Select(k => k.Occupied.Adapter).Distinct().Select(RouteCollisions.WithoutPrefix)];
+        bool canDisconnect = data.Collisions.All(k => k.CanDisconnect), local = data.Collisions.All(k => k.WithLocalNetwork);
+        _addresses = new OptionButton(local ? T("Przez tunel kieruj tylko te adresy (/32):", "Send only these addresses (/32) through the tunnel:") : T($"Zostaw oba. Przez „{data.Name}” kieruj tylko te adresy (/32):", $"Keep both. Send only these addresses (/32) through “{data.Name}”:"), !data.WholeNetwork);   // a running tunnel is disconnected only by a deliberate choice
+        _disconnect = new OptionButton(canDisconnect ? T($"Rozłącz {string.Join(", ", others.Select(i => $"„{i}”"))} i połącz „{data.Name}”", $"Disconnect {string.Join(", ", others.Select(i => $"“{i}”"))} and connect “{data.Name}”") : T("Rozłącz drugą stronę (niemożliwe, to nie tylko tunele WireGuard)", "Disconnect the other side (not possible, it is not only WireGuard tunnels)")) { Enabled = canDisconnect };
+        _anyway = new OptionButton(local ? T("Całą sieć przez tunel, jak w aplikacji WireGuard", "The whole network through the tunnel, as in the WireGuard app") : T("Połącz mimo to", "Connect anyway"), data.WholeNetwork);
+        _list = new TextField(string.Join("\r\n", data.Suggestions), 4);
+        _list.Inner.AccessibleName = T("Adresy, po jednym w wierszu", "Addresses, one per line");
+        _list.Inner.Enter += (_, _) => _addresses.Checked = true;
+        static TextLabel O(string t) => new(t, 12, 0, Muted);
+        // The options must lie directly in one panel: in separate ones Windows would treat them as separate choices.
+        Control[] choice = local
+            ? [_anyway, O(T("Urządzenia o tych adresach podłączone lokalnie mogą być niedostępne, dopóki tunel działa. Program zapamięta ten wybór i następnym razem nie zapyta.", "Local devices with these addresses may be unreachable while the tunnel is on. The program remembers this choice and will not ask next time.")),
+                _addresses, _list, O(T("Jeden adres w wierszu. Reszta tej sieci zostaje na karcie sieciowej.", "One address per line. The rest of this network stays on the network adapter."))]
+            : [_addresses, _list, O(T("Jeden adres w wierszu. Ten wybór nie rozłącza niczego.", "One address per line. This choice does not disconnect anything.")), _disconnect, _anyway];
+        BuildSheet(T("Sieci się pokrywają", "Networks overlap"), GiveUp, [new TextLabel(string.Join("\n\n", data.Collisions.Select(k => k.Description)), 14, 0, Muted), .. choice,
+            new RowLayout(new Spacer(), new ActionButton(T("Anuluj", "Cancel"), GiveUp), new ActionButton(T("Połącz", "Connect"), Submit, ButtonKind.Primary))]);
     }
 
-    public override Strona Odtworz()
+    public override Page Recreate()
     {
-        var s = new StronaKolizji(_dane, _wynik);
-        s._lista.Wartosc = _lista.Wartosc;
-        (s._adresy.Checked, s._rozlacz.Checked, s._mimo.Checked) = (_adresy.Checked, _rozlacz.Checked, _mimo.Checked);
+        var s = new CollisionPage(_data, _result);
+        s._list.Value = _list.Value;
+        (s._addresses.Checked, s._disconnect.Checked, s._anyway.Checked) = (_addresses.Checked, _disconnect.Checked, _anyway.Checked);
         return s;
     }
 
-    private void Rezygnuj() => _wynik.TrySetResult(null);
-    public override void Porzucona() => Rezygnuj();
+    private void GiveUp() => _result.TrySetResult(null);
+    public override void OnAbandoned() => GiveUp();
 
-    private void Zatwierdz()
+    private void Submit()
     {
-        if (!_adresy.Checked) { _wynik.TrySetResult((_rozlacz.Checked ? Decyzja.RozlaczInne : Decyzja.MimoTo, [])); return; }
-        var lista = new List<IPAddress>();
-        string? blad = null;
-        foreach (string s in _lista.Wartosc.Split(['\r', '\n', ',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
+        if (!_addresses.Checked) { _result.TrySetResult((_disconnect.Checked ? CollisionDecision.DisconnectOthers : CollisionDecision.Anyway, [])); return; }
+        var list = new List<IPAddress>();
+        string? error = null;
+        foreach (string s in _list.Value.Split(['\r', '\n', ',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
         {
             string a = s.EndsWith("/32") ? s[..^3] : s;
-            if (IPAddress.TryParse(a, out IPAddress? ip) && ip.ToString().Equals(a, StringComparison.OrdinalIgnoreCase)) lista.Add(ip);
-            else { blad = T($"„{s}” nie jest adresem IP.", $"“{s}” is not an IP address."); break; }
+            if (IPAddress.TryParse(a, out IPAddress? ip) && ip.ToString().Equals(a, StringComparison.OrdinalIgnoreCase)) list.Add(ip);
+            else { error = T($"„{s}” nie jest adresem IP.", $"“{s}” is not an IP address."); break; }
         }
-        if (blad == null && lista.Count == 0) blad = T("Wpisz co najmniej jeden adres.", "Enter at least one address.");
-        if ((blad ?? _dane.Sprawdz(lista)) is { } b) Pytanie.Ostrzez(this, b);
-        else _wynik.TrySetResult((Decyzja.TylkoAdresy, lista));
+        if (error == null && list.Count == 0) error = T("Wpisz co najmniej jeden adres.", "Enter at least one address.");
+        if ((error ?? _data.Validate(list)) is { } b) QuestionDialog.ShowWarning(this, b);
+        else _result.TrySetResult((CollisionDecision.HostsOnly, list));
     }
 }
 
-/// <summary>Gotowe polecenia do wklejenia w terminalu MikroTika oraz polecenia, ktore je cofaja.</summary>
-internal sealed class StronaMikroTik : Strona
+/// <summary>Commands ready to paste into the MikroTik terminal, and commands that undo them.</summary>
+internal sealed class MikroTikPage : Page
 {
-    private readonly (string Nazwa, string Most, string Dodaj, string Cofnij, Action Wroc) _d;
+    private readonly (string Name, string Bridge, string Add, string Undo, Action GoBack) _d;
 
-    public StronaMikroTik(string nazwa, string most, string dodaj, string cofnij, Action wroc)
+    public MikroTikPage(string name, string bridge, string add, string undo, Action goBack)
     {
-        _d = (nazwa, most, dodaj, cofnij, wroc);
-        Arkusz("MikroTik · " + nazwa, wroc, [
-            new Napis(T($"Wklej w terminalu routera. VXLAN trafi do mostu „{most}”, sprawdź najpierw tę nazwę. Klient WireGuard musi już być na routerze.", $"Paste into the router's terminal. VXLAN will join the bridge “{most}”, so check that name first. The WireGuard client must already exist on the router."), 14, 0, Opis),
-            .. Czesc(T("Włączenie VXLAN-u", "Turning VXLAN on"), dodaj, 12), .. Czesc(T("Cofnięcie tych zmian", "Undoing these changes"), cofnij, 5)]);
+        _d = (name, bridge, add, undo, goBack);
+        BuildSheet("MikroTik · " + name, goBack, [
+            new TextLabel(T($"Wklej w terminalu routera. VXLAN trafi do mostu „{bridge}”, sprawdź najpierw tę nazwę. Klient WireGuard musi już być na routerze.", $"Paste into the router's terminal. VXLAN will join the bridge “{bridge}”, so check that name first. The WireGuard client must already exist on the router."), 14, 0, Muted),
+            .. Section(T("Włączenie VXLAN-u", "Turning VXLAN on"), add, 12), .. Section(T("Cofnięcie tych zmian", "Undoing these changes"), undo, 5)]);
     }
 
-    public override Strona Odtworz() => new StronaMikroTik(_d.Nazwa, _d.Most, _d.Dodaj, _d.Cofnij, _d.Wroc);
+    public override Page Recreate() => new MikroTikPage(_d.Name, _d.Bridge, _d.Add, _d.Undo, _d.GoBack);
 
-    private static Control[] Czesc(string tytul, string tekst, int linie)
+    private static Control[] Section(string title, string text, int lines)
     {
-        var pole = new Pole(tekst.TrimEnd(), linie, tylkoOdczyt: true);
-        Przycisk? kopiuj = null;
-        kopiuj = new Przycisk(T("Kopiuj", "Copy"), () =>
+        var field = new TextField(text.TrimEnd(), lines, readOnly: true);
+        ActionButton? copy = null;
+        copy = new ActionButton(T("Kopiuj", "Copy"), () =>
         {
-            try { Clipboard.SetText(tekst); kopiuj!.Ustaw(T("Skopiowano", "Copied")); }
-            catch (System.Runtime.InteropServices.ExternalException) { pole.Wnetrze.SelectAll(); pole.Wnetrze.Focus(); }   // schowek zajety przez inny program
-        }, Rodzaj.Zwykly, Ikona.Kopiuj);
-        return [new Rzad(new Napis(tytul, 15, 2), new Rozpychacz(), kopiuj), pole];
+            try { Clipboard.SetText(text); copy!.SetText(T("Skopiowano", "Copied")); }
+            catch (System.Runtime.InteropServices.ExternalException) { field.Inner.SelectAll(); field.Inner.Focus(); }   // clipboard used by another program
+        }, ButtonKind.Normal, Glyph.Copy);
+        return [new RowLayout(new TextLabel(title, 15, 2), new Spacer(), copy), field];
     }
 }
 
-internal sealed class StronaUstawien : Strona
+internal sealed class SettingsPage : Page
 {
-    /// <summary>Co ustawienia moga zlecic oknu.</summary>
-    internal interface IUstawienia
+    /// <summary>What the settings can ask the window to do.</summary>
+    internal interface ISettingsHost
     {
-        Ustawienia Ustawienia { get; }
-        bool StartZWindows { get; }
-        bool JestKarta { get; }
-        bool KartaZajeta { get; }
-        bool Zajety { get; }
-        TunelProcesInfo? Wybrany { get; }
-        List<string> TuneleAplikacji { get; }
-        void UstawStartZWindows(bool wlacz);
-        void ZmienionoUstawienia(bool motyw);
-        void ZmienKarte(bool zaloz);
-        void ZabijWybrany();
-        void ZabijWszystkie();
-        void ZatrzymajAplikacji(string nazwa);
-        void PokazZabezpieczenia();
-        void PokazSieci();
-        bool JestUsluga { get; }
-        string OpisUslugi { get; }
-        void UsunUsluge();
-        void Wroc();
+        AppSettings Settings { get; }
+        bool StartsWithWindows { get; }
+        bool HasAdapter { get; }
+        bool IsAdapterBusy { get; }
+        bool IsBusy { get; }
+        TunnelProcessInfo? SelectedInfo { get; }
+        List<string> AppTunnels { get; }
+        void SetStartWithWindows(bool enable);
+        void SettingsChanged(bool theme);
+        void ChangeAdapter(bool create);
+        void KillSelected();
+        void KillAll();
+        void StopAppTunnel(string name);
+        void ShowSecurity();
+        void ShowNetworks();
+        bool HasService { get; }
+        string ServiceText { get; }
+        void RemoveService();
+        void GoBack();
     }
 
-    /// <summary>Przelacznik miedzy czesciami ustawien.</summary>
-    internal static Control Zakladki(int ktora, Action ogolne, Action sieci, Action zabezpieczenia) =>
-        new Rzad(new Przycisk(T("Ogólne", "General"), ogolne, Rodzaj.Filtr) { Wybrany = ktora == 0 }, new Przycisk(T("Zaufane sieci", "Trusted networks"), sieci, Rodzaj.Filtr) { Wybrany = ktora == 1 },
-            new Przycisk(T("Zabezpieczenia", "Security"), zabezpieczenia, Rodzaj.Filtr) { Wybrany = ktora == 2 }) { Odstep = 6 };
+    /// <summary>The switch between the parts of the settings.</summary>
+    internal static Control Tabs(int selectedTab, Action general, Action networks, Action security) =>
+        new RowLayout(new ActionButton(T("Ogólne", "General"), general, ButtonKind.Filter) { IsSelected = selectedTab == 0 }, new ActionButton(T("Zaufane sieci", "Trusted networks"), networks, ButtonKind.Filter) { IsSelected = selectedTab == 1 },
+            new ActionButton(T("Zabezpieczenia", "Security"), security, ButtonKind.Filter) { IsSelected = selectedTab == 2 }) { Gap = 6 };
 
-    internal sealed record TunelProcesInfo(string Nazwa, bool Aktywny);
+    internal sealed record TunnelProcessInfo(string Name, bool IsActive);
 
-    private readonly IUstawienia _okno;
-    private readonly PoleWyboru _zWindows;
-    private readonly Napis _karta, _wybranyBrak, _usluga;
-    private readonly Przycisk _zmienKarte, _zabijWybrany, _usunUsluge;
-    private readonly Stos _aplikacja = new() { Odstep = 8 };
-    private string _tuneleAplikacji = "?";
-    private bool _odswiezanie;
-    private int _tyk;
+    private readonly ISettingsHost _window;
+    private readonly CheckOption _withWindows;
+    private readonly TextLabel _adapterLabel, _nothingSelected, _service;
+    private readonly ActionButton _changeAdapterButton, _killSelectedButton, _removeServiceButton;
+    private readonly StackLayout _appTunnels = new() { Gap = 8 };
+    private string _appTunnelsKey = "?";
+    private bool _refreshing;
+    private int _tick;
 
-    public StronaUstawien(IUstawienia okno)
+    public SettingsPage(ISettingsHost window)
     {
-        _okno = okno;
-        Ustawienia u = okno.Ustawienia;
-        _zWindows = new PoleWyboru(T("Uruchamiaj po zalogowaniu do Windows", "Start after signing in to Windows"), okno.StartZWindows);
-        _zWindows.CheckedChanged += (_, _) => { if (!_odswiezanie) okno.UstawStartZWindows(_zWindows.Checked); };
-        PoleWyboru P(string tekst, bool jest, Action<bool> ustaw)
+        _window = window;
+        AppSettings u = window.Settings;
+        _withWindows = new CheckOption(T("Uruchamiaj po zalogowaniu do Windows", "Start after signing in to Windows"), window.StartsWithWindows);
+        _withWindows.CheckedChanged += (_, _) => { if (!_refreshing) window.SetStartWithWindows(_withWindows.Checked); };
+        CheckOption P(string text, bool exists, Action<bool> apply)
         {
-            var p = new PoleWyboru(tekst, jest);
-            p.CheckedChanged += (_, _) => { ustaw(p.Checked); okno.ZmienionoUstawienia(false); };
+            var p = new CheckOption(text, exists);
+            p.CheckedChanged += (_, _) => { apply(p.Checked); window.SettingsChanged(false); };
             return p;
         }
-        Opcja M(string tekst, Motyw m)
+        OptionButton M(string text, AppTheme m)
         {
-            var o = new Opcja(tekst, u.Motyw == m);
-            // BeginInvoke, bo zmiana motywu buduje ten ekran od nowa, a jestesmy w srodku obslugi jego kontrolki
-            o.CheckedChanged += (_, _) => { if (o.Checked) BeginInvoke(() => { u.Motyw = m; okno.ZmienionoUstawienia(true); }); };
+            var o = new OptionButton(text, u.Theme == m);
+            // BeginInvoke, because a theme change rebuilds this page and we are inside its control's handler
+            o.CheckedChanged += (_, _) => { if (o.Checked) BeginInvoke(() => { u.Theme = m; window.SettingsChanged(true); }); };
             return o;
         }
-        Opcja J(string tekst, JezykProgramu j)
+        OptionButton J(string text, AppLanguage j)
         {
-            var o = new Opcja(tekst, u.Jezyk == j);
-            o.CheckedChanged += (_, _) => { if (o.Checked) BeginInvoke(() => { Jezyk.Ustaw(u.Jezyk = j); okno.ZmienionoUstawienia(true); }); };
+            var o = new OptionButton(text, u.Language == j);
+            o.CheckedChanged += (_, _) => { if (o.Checked) BeginInvoke(() => { Language.SetLanguage(u.Language = j); window.SettingsChanged(true); }); };
             return o;
         }
-        _karta = new Napis("", 14, 1);
-        _zmienKarte = new Przycisk(T("Załóż kartę", "Create adapter"), () => okno.ZmienKarte(!okno.JestKarta));
-        _zabijWybrany = new Przycisk(T("Zakończ wybrany siłą", "Kill selected"), okno.ZabijWybrany);
-        _wybranyBrak = new Napis("", 12, 0, Opis);
-        _usluga = new Napis("", 13, 0, Opis);
-        _usunUsluge = new Przycisk(T("Usuń usługę…", "Remove service…"), okno.UsunUsluge);
+        _adapterLabel = new TextLabel("", 14, 1);
+        _changeAdapterButton = new ActionButton(T("Załóż kartę", "Create adapter"), () => window.ChangeAdapter(!window.HasAdapter));
+        _killSelectedButton = new ActionButton(T("Zakończ wybrany siłą", "Kill selected"), window.KillSelected);
+        _nothingSelected = new TextLabel("", 12, 0, Muted);
+        _service = new TextLabel("", 13, 0, Muted);
+        _removeServiceButton = new ActionButton(T("Usuń usługę…", "Remove service…"), window.RemoveService);
         Assembly a = Assembly.GetExecutingAssembly();
-        Arkusz(T("Ustawienia", "Settings"), okno.Wroc, Zakladki(0, () => { }, okno.PokazSieci, okno.PokazZabezpieczenia),
-            new Napis(T("Uruchamianie i powiadomienia", "Startup and notifications"), 15, 2),
-            new Stos(_zWindows, P(T("Po starcie z Windows pokaż tylko ikonę przy zegarze", "When started with Windows, show only the tray icon"), u.StartSchowany, x => u.StartSchowany = x),
-                P(T("Krzyżyk chowa okno do ikony przy zegarze", "The X button hides the window to the tray"), u.KrzyzykChowa, x => u.KrzyzykChowa = x),
-                P(T("Powiadom o zerwaniu połączenia", "Notify when a connection is lost"), u.PowiadomZerwanie, x => u.PowiadomZerwanie = x),
-                P(T("Powiadom o powrocie połączenia", "Notify when a connection is restored"), u.PowiadomPowrot, x => u.PowiadomPowrot = x)) { Odstep = 8 },
-            new Napis(T("Które tunele mają się wtedy łączyć, zaznaczasz przy tunelu: „Łącz przy starcie”.", "Choose which tunnels connect then with “Connect at startup” on each tunnel."), 13, 0, Opis),
-            new Napis(T("Usługa: tunele przed zalogowaniem", "Service: tunnels before sign-in"), 15, 2), _usluga, new Rzad(_usunUsluge),
-            new Napis(T("Wygląd", "Appearance"), 15, 2), new Rzad(M(T("Jak Windows", "Same as Windows"), Motyw.JakWindows), M(T("Jasny", "Light"), Motyw.Jasny), M(T("Ciemny", "Dark"), Motyw.Ciemny)) { Odstep = 20 },
-            new Napis(T("Język", "Language"), 15, 2), new Rzad(J(T("Jak Windows", "Same as Windows"), JezykProgramu.JakWindows), J("Polski", JezykProgramu.Polski), J("English", JezykProgramu.Angielski)) { Odstep = 20 },
-            new Napis(T("Karta VXLAN", "VXLAN adapter"), 15, 2), new Rzad(_karta, new Rozpychacz(), _zmienKarte),
-            new Napis(T("Karta jest jedna, więc VXLAN działa w jednym tunelu naraz. Sam WireGuard jej nie potrzebuje.", "There is only one adapter, so VXLAN works in one tunnel at a time. WireGuard alone does not need it."), 13, 0, Opis),
-            new Napis(T("Gdy coś się zawiesi", "If something hangs"), 15, 2), new Rzad(_zabijWybrany, new Przycisk(T("Zakończ wszystkie siłą", "Kill all"), okno.ZabijWszystkie)), _wybranyBrak, _aplikacja,
-            new Napis(T("O programie", "About"), 15, 2),
-            new Napis($"{Application.ProductName} {Application.ProductVersion.Split('+')[0]}. {T("Klient WireGuard dla Windows z VXLAN-em jako dodatkiem", "WireGuard client for Windows with optional VXLAN")}.\n{a.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright}\n" +
+        BuildSheet(T("Ustawienia", "Settings"), window.GoBack, Tabs(0, () => { }, window.ShowNetworks, window.ShowSecurity),
+            new TextLabel(T("Uruchamianie i powiadomienia", "Startup and notifications"), 15, 2),
+            new StackLayout(_withWindows, P(T("Po starcie z Windows pokaż tylko ikonę przy zegarze", "When started with Windows, show only the tray icon"), u.StartHidden, x => u.StartHidden = x),
+                P(T("Krzyżyk chowa okno do ikony przy zegarze", "The X button hides the window to the tray"), u.CloseHides, x => u.CloseHides = x),
+                P(T("Powiadom o zerwaniu połączenia", "Notify when a connection is lost"), u.NotifyLost, x => u.NotifyLost = x),
+                P(T("Powiadom o powrocie połączenia", "Notify when a connection is restored"), u.NotifyRestored, x => u.NotifyRestored = x)) { Gap = 8 },
+            new TextLabel(T("Które tunele mają się wtedy łączyć, zaznaczasz przy tunelu: „Łącz przy starcie”.", "Choose which tunnels connect then with “Connect at startup” on each tunnel."), 13, 0, Muted),
+            new TextLabel(T("Usługa: tunele przed zalogowaniem", "Service: tunnels before sign-in"), 15, 2), _service, new RowLayout(_removeServiceButton),
+            new TextLabel(T("Wygląd", "Appearance"), 15, 2), new RowLayout(M(T("Jak Windows", "Same as Windows"), AppTheme.FollowWindows), M(T("Jasny", "Light"), AppTheme.Light), M(T("Ciemny", "Dark"), AppTheme.Dark)) { Gap = 20 },
+            new TextLabel(T("Język", "Language"), 15, 2), new RowLayout(J(T("Jak Windows", "Same as Windows"), AppLanguage.FollowWindows), J("Polski", AppLanguage.Polish), J("English", AppLanguage.English)) { Gap = 20 },
+            new TextLabel(T("Karta VXLAN", "VXLAN adapter"), 15, 2), new RowLayout(_adapterLabel, new Spacer(), _changeAdapterButton),
+            new TextLabel(T("Karta jest jedna, więc VXLAN działa w jednym tunelu naraz. Sam WireGuard jej nie potrzebuje.", "There is only one adapter, so VXLAN works in one tunnel at a time. WireGuard alone does not need it."), 13, 0, Muted),
+            new TextLabel(T("Gdy coś się zawiesi", "If something hangs"), 15, 2), new RowLayout(_killSelectedButton, new ActionButton(T("Zakończ wszystkie siłą", "Kill all"), window.KillAll)), _nothingSelected, _appTunnels,
+            new TextLabel(T("O programie", "About"), 15, 2),
+            new TextLabel($"{Application.ProductName} {Application.ProductVersion.Split('+')[0]}. {T("Klient WireGuard dla Windows z VXLAN-em jako dodatkiem", "WireGuard client for Windows with optional VXLAN")}.\n{a.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright}\n" +
                 T("Wolne oprogramowanie na licencji GNU GPL 3, bez żadnej gwarancji. Kod i oryginalna wersja: ", "Free software under the GNU GPL 3, without any warranty. Source code and original version: ") + "github.com/zaba44/WG-Frog\n\n" +
-                T("Tunel: biblioteka wireguard.dll, © WireGuard LLC. To nie jest oficjalny program projektu WireGuard.\nKarta VXLAN: sterownik TAP-Windows6, © OpenVPN, licencja GPL v2, github.com/OpenVPN/tap-windows6", "Tunnel: wireguard.dll library, © WireGuard LLC. This is not an official WireGuard project program.\nVXLAN adapter: TAP-Windows6 driver, © OpenVPN, GPL v2, github.com/OpenVPN/tap-windows6"), 13, 0, Opis));
-        Odswiez();
+                T("Tunel: biblioteka wireguard.dll, © WireGuard LLC. To nie jest oficjalny program projektu WireGuard.\nKarta VXLAN: sterownik TAP-Windows6, © OpenVPN, licencja GPL v2, github.com/OpenVPN/tap-windows6", "Tunnel: wireguard.dll library, © WireGuard LLC. This is not an official WireGuard project program.\nVXLAN adapter: TAP-Windows6 driver, © OpenVPN, GPL v2, github.com/OpenVPN/tap-windows6"), 13, 0, Muted));
+        RefreshState();
     }
 
-    public override Strona Odtworz() => new StronaUstawien(_okno);
+    public override Page Recreate() => new SettingsPage(_window);
 
-    public override void Odswiez()
+    public override void RefreshState()
     {
-        if (_tyk++ % 3 != 0 && !_okno.Zajety) return;   // karta i uslugi nie zmieniaja sie co sekunde, a pytanie o nie kosztuje
-        bool jest = _okno.JestKarta;
-        _karta.Ustaw(jest ? T("Założona", "Installed") : T("Nie ma jej w Windows", "Not present in Windows"));
-        _zmienKarte.Ustaw(jest ? T("Usuń kartę", "Remove adapter") : T("Załóż kartę", "Create adapter"));
-        _zmienKarte.Enabled = !_okno.Zajety && !(jest && _okno.KartaZajeta);
-        _usluga.Ustaw(_okno.OpisUslugi);
-        _usunUsluge.Enabled = _okno.JestUsluga && !_okno.Zajety;
-        TunelProcesInfo? w = _okno.Wybrany;
-        _zabijWybrany.Enabled = w is { Aktywny: true };
-        _wybranyBrak.Ustaw(w == null ? T("Nie ma żadnego tunelu.", "There are no tunnels.") : w.Aktywny ? T($"Wybrany tunel: „{w.Nazwa}”.", $"Selected tunnel: “{w.Nazwa}”.") : T($"Wybrany tunel „{w.Nazwa}” nie jest włączony.", $"The selected tunnel “{w.Nazwa}” is not on."));
-        _odswiezanie = true;
-        _zWindows.Checked = _okno.StartZWindows;
-        _odswiezanie = false;
+        if (_tick++ % 3 != 0 && !_window.IsBusy) return;   // the adapter and services do not change every second, and asking for them costs time
+        bool exists = _window.HasAdapter;
+        _adapterLabel.SetText(exists ? T("Założona", "Installed") : T("Nie ma jej w Windows", "Not present in Windows"));
+        _changeAdapterButton.SetText(exists ? T("Usuń kartę", "Remove adapter") : T("Załóż kartę", "Create adapter"));
+        _changeAdapterButton.Enabled = !_window.IsBusy && !(exists && _window.IsAdapterBusy);
+        _service.SetText(_window.ServiceText);
+        _removeServiceButton.Enabled = _window.HasService && !_window.IsBusy;
+        TunnelProcessInfo? w = _window.SelectedInfo;
+        _killSelectedButton.Enabled = w is { IsActive: true };
+        _nothingSelected.SetText(w == null ? T("Nie ma żadnego tunelu.", "There are no tunnels.") : w.IsActive ? T($"Wybrany tunel: „{w.Name}”.", $"Selected tunnel: “{w.Name}”.") : T($"Wybrany tunel „{w.Name}” nie jest włączony.", $"The selected tunnel “{w.Name}” is not on."));
+        _refreshing = true;
+        _withWindows.Checked = _window.StartsWithWindows;
+        _refreshing = false;
 
-        List<string> inne = _okno.TuneleAplikacji;
-        string teraz = string.Join('|', inne);
-        if (teraz == _tuneleAplikacji) return;
-        _tuneleAplikacji = teraz;
-        foreach (Control c in _aplikacja.Controls.Cast<Control>().ToArray()) c.Dispose();
-        _aplikacja.Controls.Add(new Napis(inne.Count == 0 ? T("Aplikacja WireGuard nie ma teraz włączonych tuneli.", "The WireGuard app has no active tunnels right now.") : T("Tunele włączone w aplikacji WireGuard:", "Tunnels active in the WireGuard app:"), 13, 0, Opis));
-        if (inne.Count > 0) _aplikacja.Controls.Add(new Rzad([.. inne.Select(n => new Przycisk(T($"Zatrzymaj „{n}”", $"Stop “{n}”"), () => _okno.ZatrzymajAplikacji(n)))]));
-        Uklad.Przelicz(_aplikacja);
+        List<string> others = _window.AppTunnels;
+        string now = string.Join('|', others);
+        if (now == _appTunnelsKey) return;
+        _appTunnelsKey = now;
+        foreach (Control c in _appTunnels.Controls.Cast<Control>().ToArray()) c.Dispose();
+        _appTunnels.Controls.Add(new TextLabel(others.Count == 0 ? T("Aplikacja WireGuard nie ma teraz włączonych tuneli.", "The WireGuard app has no active tunnels right now.") : T("Tunele włączone w aplikacji WireGuard:", "Tunnels active in the WireGuard app:"), 13, 0, Muted));
+        if (others.Count > 0) _appTunnels.Controls.Add(new RowLayout([.. others.Select(n => new ActionButton(T($"Zatrzymaj „{n}”", $"Stop “{n}”"), () => _window.StopAppTunnel(n)))]));
+        LayoutPanel.Relayout(_appTunnels);
     }
 
-    public void OdswiezTeraz()
+    public void RefreshNow()
     {
-        _tyk = 0;
-        Odswiez();
+        _tick = 0;
+        RefreshState();
     }
 }

@@ -3,54 +3,54 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
 
-namespace FrogVXLAN.Usluga;
+namespace FrogVXLAN.Service;
 
-/// <summary>Strona okna. Kazde polecenie to osobne polaczenie z kanalem uslugi.</summary>
-public sealed partial class KlientUslugi
+/// <summary>The window side. Every command is a separate connection to the service pipe.</summary>
+public sealed partial class ServiceClient
 {
-    private long _linia;
+    private long _line;
 
-    // Testy podmieniaja kanal.
-    internal Func<Rozkaz, Task<Odpowiedz>>? Zamiast;
+    // Replaced in tests.
+    internal Func<ServiceCommand, Task<ServiceReply>>? TestTransport;
 
-    /// <summary>Bez sprawdzenia serwera zwykly program moglby zalozyc kanal o tej nazwie i dostac klucze.</summary>
+    /// <summary>Without checking the server, an ordinary program could create a pipe with this name and get the keys.</summary>
     [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial int GetNamedPipeServerProcessId(nint kanal, out int pid);
+    private static partial int GetNamedPipeServerProcessId(nint pipe, out int pid);
 
-    public async Task<Odpowiedz> Wyslij(Rozkaz r)
+    public async Task<ServiceReply> Send(ServiceCommand r)
     {
-        (r.PoLinii, r.Angielski) = (_linia, Angielski);
-        Odpowiedz o = Zamiast != null ? await Zamiast(r) : await PrzezKanal(r);
-        if (o.Blad is { } blad) throw new InvalidOperationException(T("Usługa WG-Frog: ", "WG-Frog service: ") + blad);
+        (r.AfterLine, r.IsEnglish) = (_line, IsEnglish);
+        ServiceReply o = TestTransport != null ? await TestTransport(r) : await SendThroughPipe(r);
+        if (o.Error is { } error) throw new InvalidOperationException(T("Usługa WG-Frog: ", "WG-Frog service: ") + error);
         return o;
     }
 
-    /// <summary>Stan wszystkich tuneli i nowe linie dziennika.</summary>
-    public async Task<Odpowiedz> Stan()
+    /// <summary>The state of all tunnels and new log lines.</summary>
+    public async Task<ServiceReply> GetState()
     {
-        Odpowiedz o = await Wyslij(new Rozkaz { Co = Rozkaz.Stan });
-        _linia = o.NumerLinii;
+        ServiceReply o = await Send(new ServiceCommand { Action = ServiceCommand.GetState });
+        _line = o.LineNumber;
         return o;
     }
 
-    private static async Task<Odpowiedz> PrzezKanal(Rozkaz r)
+    private static async Task<ServiceReply> SendThroughPipe(ServiceCommand r)
     {
-        // Rozlaczenie opornego tunelu trwa kilkanascie sekund, samo pytanie o stan ulamek sekundy.
-        using var czas = new CancellationTokenSource(r.Co == Rozkaz.Stan ? 5000 : 45_000);
+        // Disconnecting a stubborn tunnel takes a dozen or so seconds; just asking for the state takes a fraction of one.
+        using var timeout = new CancellationTokenSource(r.Action == ServiceCommand.GetState ? 5000 : 45_000);
         try
         {
-            using var p = new NamedPipeClientStream(".", UslugaWindows.Kanal, PipeDirection.InOut, PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
-            await p.ConnectAsync(3000, czas.Token);
-            int usluga = TunelAplikacji.Pid(InstalatorUslugi.Nazwa);
-            if (GetNamedPipeServerProcessId(p.SafePipeHandle.DangerousGetHandle(), out int pid) == 0 || usluga == 0 || pid != usluga)
+            using var p = new NamedPipeClientStream(".", WindowsService.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
+            await p.ConnectAsync(3000, timeout.Token);
+            int service = WireGuardAppTunnels.Pid(ServiceInstaller.Name);
+            if (GetNamedPipeServerProcessId(p.SafePipeHandle.DangerousGetHandle(), out int pid) == 0 || service == 0 || pid != service)
                 throw new InvalidOperationException(T("Na kanale usługi odpowiada inny program. Nic mu nie wysłano.", "Another program is answering on the service channel. Nothing was sent to it."));
-            await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(r, JsonUslugi.Default.Rozkaz) + "\n"), czas.Token);
-            using var czytnik = new StreamReader(p, Encoding.UTF8);
-            string linia = await czytnik.ReadLineAsync(czas.Token) ?? throw new IOException(T("brak odpowiedzi", "no reply"));
-            return JsonSerializer.Deserialize(linia, JsonUslugi.Default.Odpowiedz)!;
+            await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(r, ServiceJson.Default.ServiceCommand) + "\n"), timeout.Token);
+            using var reader = new StreamReader(p, Encoding.UTF8);
+            string line = await reader.ReadLineAsync(timeout.Token) ?? throw new IOException(T("brak odpowiedzi", "no reply"));
+            return JsonSerializer.Deserialize(line, ServiceJson.Default.ServiceReply)!;
         }
         catch (OperationCanceledException) { throw new InvalidOperationException(T("Usługa WG-Frog nie odpowiedziała na czas.", "The WG-Frog service did not reply in time.")); }
         catch (Exception e) when (e is IOException or System.TimeoutException or UnauthorizedAccessException or JsonException)
@@ -59,8 +59,8 @@ public sealed partial class KlientUslugi
         }
     }
 
-    public Task Ustaw(WpisUslugi w, bool polacz) => Wyslij(new Rozkaz { Co = Rozkaz.Ustaw, Id = w.Id, Wpis = w, Sila = polacz });
-    public Task<Odpowiedz> Usun(Guid id) => Wyslij(new Rozkaz { Co = Rozkaz.Usun, Id = id });
-    public Task Polacz(Guid id, Zlecenie z) => Wyslij(new Rozkaz { Co = Rozkaz.Polacz, Id = id, Zlecenie = z });
-    public Task Rozlacz(Guid id, bool sila) => Wyslij(new Rozkaz { Co = Rozkaz.Rozlacz, Id = id, Sila = sila });
+    public Task Set(ServiceEntry w, bool connect) => Send(new ServiceCommand { Action = ServiceCommand.Set, Id = w.Id, Entry = w, Force = connect });
+    public Task<ServiceReply> Remove(Guid id) => Send(new ServiceCommand { Action = ServiceCommand.Remove, Id = id });
+    public Task Connect(Guid id, WorkerRequest z) => Send(new ServiceCommand { Action = ServiceCommand.Connect, Id = id, Request = z });
+    public Task Disconnect(Guid id, bool force) => Send(new ServiceCommand { Action = ServiceCommand.Disconnect, Id = id, Force = force });
 }

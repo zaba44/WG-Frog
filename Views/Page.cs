@@ -1,89 +1,89 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Zabezpieczenia;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Security;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Jeden ekran glownego okna. Zmiana motywu albo skali tworzy go od nowa, dlatego umie oddac swoja kopie.</summary>
-internal abstract class Strona : Panel
+/// <summary>One page of the main window. A theme or scale change creates it again, so it can return a copy of itself.</summary>
+internal abstract class Page : Panel
 {
-    protected Strona()
+    protected Page()
     {
         Dock = DockStyle.Fill;
-        BackColor = Tlo;
+        BackColor = Backdrop;
     }
 
-    /// <summary>Ten sam ekran z tym samym wpisanym tekstem, zbudowany wedlug biezacych kolorow i skali.</summary>
-    public abstract Strona Odtworz();
+    /// <summary>The same page with the same typed text, built for the current colors and scale.</summary>
+    public abstract Page Recreate();
 
-    /// <summary>Wolane co sekunde i po kazdej zmianie.</summary>
-    public virtual void Odswiez() { }
+    /// <summary>Called every second and after every change.</summary>
+    public virtual void RefreshState() { }
 
-    /// <summary>Czy przy wyjsciu przepadna wpisane zmiany.</summary>
-    public virtual bool Zmieniona => false;
+    /// <summary>Whether typed changes would be lost on leaving.</summary>
+    public virtual bool HasChanges => false;
 
-    /// <summary>Uzytkownik przeszedl na inny ekran bez zatwierdzenia.</summary>
-    public virtual void Porzucona() { }
+    /// <summary>The user went to another page without confirming.</summary>
+    public virtual void OnAbandoned() { }
 
-    /// <summary>Program wlasnie sie zablokowal: odslonietych kluczy nie moze byc na ekranie.</summary>
-    public virtual void Zablokowano() { }
+    /// <summary>The program has just locked itself: revealed keys must not stay on the screen.</summary>
+    public virtual void OnLocked() { }
 
-    protected void Arkusz(string tytul, Action wroc, params Control[] tresc)
+    protected void BuildSheet(string title, Action goBack, params Control[] content)
     {
-        var karta = new Karta([new Rzad(new Napis(tytul, 26, 2) { Skracany = true }, new Rozpychacz(), new Przycisk(T("Wróć", "Back"), wroc)), .. tresc]) { Odstep = 14 };
-        Controls.Add(new Przewijany(karta, 780) { Dock = DockStyle.Fill, Padding = new Padding(S(20)) });
+        var adapter = new Card([new RowLayout(new TextLabel(title, 26, 2) { Ellipsis = true }, new Spacer(), new ActionButton(T("Wróć", "Back"), goBack)), .. content]) { Gap = 14 };
+        Controls.Add(new ScrollArea(adapter, 780) { Dock = DockStyle.Fill, Padding = new Padding(S(20)) });
     }
 
-    protected static Control Podpisane(string opis, Control pole)
+    protected static Control Labeled(string description, Control field)
     {
-        pole.AccessibleName = opis;
-        if (pole is Pole p) p.Wnetrze.AccessibleName = opis;
-        return new Stos(new Napis(opis), pole) { Odstep = 5 };
+        field.AccessibleName = description;
+        if (field is TextField p) p.Inner.AccessibleName = description;
+        return new StackLayout(new TextLabel(description), field) { Gap = 5 };
     }
 }
 
-/// <summary>Pytania o PIN, ktore zadaja ekrany konfiguracji.</summary>
-/// <param name="Wyjatek">Wlasna zasada tunelu; null = nie ma hasla glownego, wiec nie ma czego ustawiac.</param>
-internal sealed record Zgody(Func<bool> Klucze, Func<bool> Zmiany, Wyjatek? Wyjatek, Func<Guid, Wyjatek, bool> ZmienWyjatek, Func<Guid, bool> Autostart);
+/// <summary>PIN questions asked by the configuration pages.</summary>
+/// <param name="Override">The tunnel's own rule; null = there is no master password, so there is nothing to set.</param>
+internal sealed record EditPermissions(Func<bool> Keys, Func<bool> Changes, ProtectionOverride? Override, Func<Guid, ProtectionOverride, bool> SetOverride, Func<Guid, bool> Autostart);
 
-internal sealed record OpisStanu(string Tekst, Ikona Ikona, Color Kolor, Color Tlo);
+internal sealed record StateDescription(string Text, Glyph Icon, Color Color, Color Backdrop);
 
-internal static class Stany
+internal static class StateTexts
 {
-    public static OpisStanu Opisz(TunelProces t) => t.Widok switch
+    public static StateDescription Describe(TunnelProcess t) => t.View switch
     {
-        Widok.Polaczony when t.Kolizja.Length > 0 => Ostrzez(T("Sieci się pokrywają", "Networks overlap")),
-        Widok.Polaczony => new(T("Połączony", "Connected"), Ikona.Haczyk, Dobrze, DobrzeTlo),
-        Widok.Bezczynny => new(T("Bezczynny", "Idle"), Ikona.Zegar, Opis, Wyglad.Tlo),
-        Widok.Laczy => new(T("Łączę…", "Connecting…"), Ikona.Zegar, Akcent, Wybor),
-        Widok.Rozlacza => new(T("Rozłączam…", "Disconnecting…"), Ikona.Zegar, Opis, Wyglad.Tlo),
-        Widok.NieOdpowiada => Ostrzez(T("Serwer nie odpowiada", "Server not responding")),
-        Widok.Zawieszony => Ostrzez(T("Zawiesił się, łączę ponownie", "Hung, reconnecting")),
-        Widok.Blad => Ostrzez(T("Nie połączono", "Not connected")),
-        Widok.SamVxlan => Ostrzez(T("Bez szyfrowania", "Not encrypted")),
-        _ when t.ZaufanaTeraz.Length > 0 => new(T("Zaufana sieć", "Trusted network"), Ikona.Haczyk, Opis, Wyglad.Tlo),
-        _ => new(T("Rozłączony", "Disconnected"), Ikona.Kreska, Opis, Wyglad.Tlo),
+        TunnelView.Connected when t.CollisionText.Length > 0 => Warning(T("Sieci się pokrywają", "Networks overlap")),
+        TunnelView.Connected => new(T("Połączony", "Connected"), Glyph.Check, Good, GoodBackdrop),
+        TunnelView.Idle => new(T("Bezczynny", "Idle"), Glyph.Clock, Muted, Look.Backdrop),
+        TunnelView.Connecting => new(T("Łączę…", "Connecting…"), Glyph.Clock, Accent, Highlight),
+        TunnelView.Disconnecting => new(T("Rozłączam…", "Disconnecting…"), Glyph.Clock, Muted, Look.Backdrop),
+        TunnelView.NotResponding => Warning(T("Serwer nie odpowiada", "Server not responding")),
+        TunnelView.Hung => Warning(T("Zawiesił się, łączę ponownie", "Hung, reconnecting")),
+        TunnelView.Error => Warning(T("Nie połączono", "Not connected")),
+        TunnelView.VxlanOnly => Warning(T("Bez szyfrowania", "Not encrypted")),
+        _ when t.TrustedNow.Length > 0 => new(T("Zaufana sieć", "Trusted network"), Glyph.Check, Muted, Look.Backdrop),
+        _ => new(T("Rozłączony", "Disconnected"), Glyph.Dash, Muted, Look.Backdrop),
     };
 
-    private static OpisStanu Ostrzez(string t) => new(t, Ikona.Ostrzezenie, Uwaga, UwagaTlo);
+    private static StateDescription Warning(string t) => new(t, Glyph.Warning, Warn, WarnBackdrop);
 
-    public static bool Problem(TunelProces t) => t.Widok is Widok.NieOdpowiada or Widok.Zawieszony or Widok.Blad || t.Aktywny && t.Kolizja.Length > 0;
+    public static bool HasProblem(TunnelProcess t) => t.View is TunnelView.NotResponding or TunnelView.Hung or TunnelView.Error || t.IsActive && t.CollisionText.Length > 0;
 
-    /// <summary>Wlaczony i bez klopotu. Bezczynny tez pracuje, po prostu nic teraz nie plynie.</summary>
-    public static bool Pracuje(TunelProces t) => t.Widok is Widok.Polaczony or Widok.Bezczynny or Widok.SamVxlan && !Problem(t);
+    /// <summary>On and without problems. An idle tunnel works too, there is just no traffic at the moment.</summary>
+    public static bool IsWorking(TunnelProcess t) => t.View is TunnelView.Connected or TunnelView.Idle or TunnelView.VxlanOnly && !HasProblem(t);
 
-    /// <summary>Tunel, ktory ma byc na wierzchu: wlaczony albo taki, ktorego nie udalo sie wlaczyc.</summary>
-    public static bool Wlaczony(TunelProces t) => t.Aktywny || t.Widok == Widok.Blad;
+    /// <summary>A tunnel that belongs at the top: active, or one that failed to turn on.</summary>
+    public static bool IsOn(TunnelProcess t) => t.IsActive || t.View == TunnelView.Error;
 
-    public static string Vxlan(TunelProces t) => t.VxlanDziala ? T("działa", "working") : T("czeka", "waiting");
+    public static string VxlanText(TunnelProcess t) => t.VxlanWorks ? T("działa", "working") : T("czeka", "waiting");
 
-    public static string Czas(long s) => s < 60 ? $"{s} s" : s < 3600 ? $"{s / 60} min" : s < 86400 ? T($"{s / 3600} godz. {s / 60 % 60} min", $"{s / 3600} h {s / 60 % 60} min") : T($"{s / 3600} godz.", $"{s / 3600} h");
+    public static string Duration(long s) => s < 60 ? $"{s} s" : s < 3600 ? $"{s / 60} min" : s < 86400 ? T($"{s / 3600} godz. {s / 60 % 60} min", $"{s / 3600} h {s / 60 % 60} min") : T($"{s / 3600} godz.", $"{s / 3600} h");
 
-    public static string Od(TunelProces t) => t.Od is not { } o || !t.Aktywny || t.Widok == Widok.Laczy ? "" : o.Date == DateTime.Today ? T($"od {o:HH:mm}", $"since {o:HH:mm}") : T($"od {o:d.MM HH:mm}", $"since {o:yyyy-MM-dd HH:mm}");
+    public static string Since(TunnelProcess t) => t.Since is not { } o || !t.IsActive || t.View == TunnelView.Connecting ? "" : o.Date == DateTime.Today ? T($"od {o:HH:mm}", $"since {o:HH:mm}") : T($"od {o:d.MM HH:mm}", $"since {o:yyyy-MM-dd HH:mm}");
 
-    public static string Bajty(double b) => b switch
+    public static string Bytes(double b) => b switch
     {
         < 1024 => $"{b:N0} B",
         < 1 << 20 => $"{b / 1024:N1} KB",
@@ -92,34 +92,34 @@ internal static class Stany
     };
 }
 
-internal enum Filtr { Wszystkie, Wlaczone, Ulubione }
+internal enum ListFilter { All, Active, Favorites }
 
-/// <summary>Co ekrany moga zlecic oknu.</summary>
-internal interface IOkno
+/// <summary>What the pages can ask the window to do.</summary>
+internal interface IMainWindow
 {
-    IReadOnlyList<TunelProces> Tunele { get; }
-    TunelProces? Zaznaczony { get; set; }
-    bool Zajety { get; }
-    bool Zablokowane { get; }
-    bool SzczegolyRozwiniete { get; set; }
-    string TekstDziennika { get; }
-    void Przelacz(TunelProces t);
-    void Dodaj();
-    void Importuj();
-    void Eksportuj();
-    void ZapiszConf(TunelProces t);
-    void KopiujKonfiguracje(TunelProces t);
-    void Edytuj(TunelProces t);
-    void Usun(TunelProces t);
-    void MikroTik(TunelProces t);
-    void RozwiazKolizje(TunelProces t);
-    void ZmienStart(TunelProces t, bool lacz);
-    void ZmienPrzedLogowaniem(TunelProces t, bool wlacz);
-    void UstawSieci(TunelProces t);
-    string NazwySieci(TunelProces t);
-    void ZmienUlubiony(TunelProces t, bool ulubiony);
-    void RozlaczWszystkie();
-    Filtr Filtr { get; set; }
-    string Szukane { get; set; }
-    bool ListaSzczegolowa { get; set; }
+    IReadOnlyList<TunnelProcess> Tunnels { get; }
+    TunnelProcess? SelectedTunnel { get; set; }
+    bool IsBusy { get; }
+    bool IsLocked { get; }
+    bool DetailsExpanded { get; set; }
+    string LogText { get; }
+    void Toggle(TunnelProcess t);
+    void Add();
+    void Import();
+    void Export();
+    void SaveConf(TunnelProcess t);
+    void CopyConfig(TunnelProcess t);
+    void Edit(TunnelProcess t);
+    void Remove(TunnelProcess t);
+    void MikroTik(TunnelProcess t);
+    void ResolveCollision(TunnelProcess t);
+    void SetAutoConnect(TunnelProcess t, bool connect);
+    void SetBeforeSignIn(TunnelProcess t, bool enable);
+    void EditNetworks(TunnelProcess t);
+    string NetworkNames(TunnelProcess t);
+    void SetFavorite(TunnelProcess t, bool favorite);
+    void DisconnectAll();
+    ListFilter Filter { get; set; }
+    string SearchText { get; set; }
+    bool DetailedList { get; set; }
 }

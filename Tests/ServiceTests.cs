@@ -4,367 +4,367 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Usluga;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Service;
 using Xunit;
 
-namespace FrogVXLAN.Testy;
+namespace FrogVXLAN.Tests;
 
-public sealed class UslugaTesty : IDisposable
+public sealed class ServiceTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("wgfrog").FullName;
     public void Dispose() => Directory.Delete(_folder, true);
 
-    private DateTime _start = DateTime.UtcNow;
-    private static readonly string Klucz = Convert.ToBase64String(new byte[32]);
-    private static WpisUslugi Wpis(string nazwa, int nr) => new()
+    private DateTime _atStart = DateTime.UtcNow;
+    private static readonly string Key = Convert.ToBase64String(new byte[32]);
+    private static ServiceEntry MakeEntry(string name, int lineNo) => new()
     {
-        Id = new Guid(nr, 0, 0, new byte[8]), Nazwa = nazwa,
-        Tekst = $"[Interface]\r\nPrivateKey = {Klucz}\r\nAddress = 10.8.{nr}.2/32\r\n[Peer]\r\nPublicKey = {Klucz}\r\nAllowedIPs = 10.8.{nr}.0/24\r\nEndpoint = 127.0.0.1:9\r\n",
+        Id = new Guid(lineNo, 0, 0, new byte[8]), Name = name,
+        ConfigText = $"[Interface]\r\nPrivateKey = {Key}\r\nAddress = 10.8.{lineNo}.2/32\r\n[Peer]\r\nPublicKey = {Key}\r\nAllowedIPs = 10.8.{lineNo}.0/24\r\nEndpoint = 127.0.0.1:9\r\n",
     };
 
-    /// <summary>Laczenie udaje samo ustawienie fazy, wiec nie powstaja prawdziwe karty.</summary>
-    private PracaUslugi Praca(List<string> polaczone, Func<Profil, Zlecenie>? plan = null) => new(_folder)
+    /// <summary>Setting the phase is enough to fake a connection, so no real adapters are created.</summary>
+    private ServiceCore CreateCore(List<string> connected, Func<TunnelProfile, WorkerRequest>? plan = null) => new(_folder)
     {
-        Planuj = (p, _, _) => plan?.Invoke(p) ?? new Zlecenie { Nazwa = p.Nazwa, Trasy = ["10.8.0.0/24"] },
-        StartWindows = () => _start,
-        Laczenie = (t, z) => { polaczone.Add(t.Profil.Nazwa); (t.Ostatnie, t.Faza) = (z, Faza.Polaczony); return Task.CompletedTask; },
+        MakePlan = (p, _, _) => plan?.Invoke(p) ?? new WorkerRequest { Name = p.Name, Routes = ["10.8.0.0/24"] },
+        WindowsStart = () => _atStart,
+        ConnectTunnel = (t, z) => { connected.Add(t.Profile.Name); (t.LastRequest, t.Phase) = (z, TunnelPhase.Connected); return Task.CompletedTask; },
     };
 
-    private static void Czekaj(Func<bool> co) => Assert.True(SpinWait.SpinUntil(co, 5000));
+    private static void WaitFor(Func<bool> what) => Assert.True(SpinWait.SpinUntil(what, 5000));
 
     [Fact]
-    public void Laczy_po_starcie_a_reczne_rozlaczenie_trwa_do_nastepnego()
+    public void Connects_at_start_and_manual_disconnect_lasts_until_the_next_one()
     {
-        List<string> polaczone = [];
-        PracaUslugi a = Praca(polaczone);
-        a.Wczytaj();
-        a.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("biuro", 1) });
-        a.Tyknij();
+        List<string> connected = [];
+        ServiceCore a = CreateCore(connected);
+        a.Load();
+        a.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("biuro", 1) });
+        a.Tick();
         Thread.Sleep(50);
-        Assert.Empty(polaczone);                                                  // samo oddanie usludze jeszcze nie laczy
+        Assert.Empty(connected);   // giving it to the service does not connect it yet
         Assert.DoesNotContain("biuro", Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(_folder, "tunele.dat"))));
 
-        _start += TimeSpan.FromHours(1);
-        PracaUslugi b = Praca(polaczone);                                         // "restart Windows"
-        b.Wczytaj();
-        b.Tyknij();
-        Czekaj(() => polaczone.Count == 1);
-        StanWUsludze s = b.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single();
-        Assert.Equal((Faza.Polaczony, Wpis("biuro", 1).Skrot()), (s.Faza, s.Skrot));
+        _atStart += TimeSpan.FromHours(1);
+        ServiceCore b = CreateCore(connected);   // "Windows restart"
+        b.Load();
+        b.Tick();
+        WaitFor(() => connected.Count == 1);
+        ServiceTunnelState s = b.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single();
+        Assert.Equal((TunnelPhase.Connected, MakeEntry("biuro", 1).ComputeHash()), (s.Phase, s.Hash));
 
-        Assert.Equal(Faza.Rozlaczony, b.Wykonaj(new Rozkaz { Co = Rozkaz.Rozlacz, Id = s.Id }).Tunele.Single().Faza);
-        b.ZmianaSieci();
+        Assert.Equal(TunnelPhase.Disconnected, b.Execute(new ServiceCommand { Action = ServiceCommand.Disconnect, Id = s.Id }).Tunnels.Single().Phase);
+        b.OnNetworkChanged();
         Thread.Sleep(50);
-        b.Tyknij();
+        b.Tick();
         Thread.Sleep(50);
-        Assert.Single(polaczone);
-        PracaUslugi c = Praca(polaczone);                                         // sama usluga od nowa, np. po aktualizacji
-        c.Wczytaj();
-        c.Tyknij();
+        Assert.Single(connected);
+        ServiceCore c = CreateCore(connected);   // only the service restarted, for example after an update
+        c.Load();
+        c.Tick();
         Thread.Sleep(50);
-        Assert.Single(polaczone);
-        c.Wylogowanie();
+        Assert.Single(connected);
+        c.OnSignOut();
         Thread.Sleep(2100);
-        c.Tyknij();
-        Czekaj(() => polaczone.Count == 2);
+        c.Tick();
+        WaitFor(() => connected.Count == 2);
     }
 
     [Fact]
-    public void Nierozstrzygnieta_kolizja_czeka_na_uzytkownika()
+    public void Unresolved_collision_waits_for_the_user()
     {
-        List<string> polaczone = [];
-        Praca(polaczone).Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("biuro", 1), Sila = true });
-        PracaUslugi p = Praca(polaczone, _ => throw new NierozstrzygnietaKolizja("10.8.1.0/24: zajęta."));
-        p.Wczytaj();
-        p.Tyknij();
-        Czekaj(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele[0].Faza == Faza.Blad);
-        Assert.Contains("zajęta", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele[0].Blad);
-        // Okno podaje wybor, ale konfiguracja zostaje ta z uslugi.
-        var obce = new Zlecenie { Nazwa = "podstawiona", WireGuard = "inna", Trasy = ["10.8.1.7/32"] };
-        Odpowiedz o = p.Wykonaj(new Rozkaz { Co = Rozkaz.Polacz, Id = Wpis("", 1).Id, Zlecenie = obce });
-        Assert.Equal((Faza.Polaczony, "10.8.1.7/32"), (o.Tunele[0].Faza, o.Tunele[0].Trasy.Single()));
-        Assert.Equal(("biuro", Wpis("biuro", 1).Tekst), (obce.Nazwa, obce.WireGuard));
+        List<string> connected = [];
+        CreateCore(connected).Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("biuro", 1), Force = true });
+        ServiceCore p = CreateCore(connected, _ => throw new UnresolvedCollisionException("10.8.1.0/24: zajęta."));
+        p.Load();
+        p.Tick();
+        WaitFor(() => p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels[0].Phase == TunnelPhase.Error);
+        Assert.Contains("zajęta", p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels[0].Error);
+        // The window passes the choice, but the configuration stays the service's own.
+        var foreign = new WorkerRequest { Name = "podstawiona", WireGuard = "inna", Routes = ["10.8.1.7/32"] };
+        ServiceReply o = p.Execute(new ServiceCommand { Action = ServiceCommand.Connect, Id = MakeEntry("", 1).Id, Request = foreign });
+        Assert.Equal((TunnelPhase.Connected, "10.8.1.7/32"), (o.Tunnels[0].Phase, o.Tunnels[0].Routes.Single()));
+        Assert.Equal(("biuro", MakeEntry("biuro", 1).ConfigText), (foreign.Name, foreign.WireGuard));
     }
 
     [Fact]
-    public void Zmienia_i_usuwa_tunele()
+    public void Changes_and_removes_tunnels()
     {
-        PracaUslugi p = Praca([]);
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("b", 2) });
-        Assert.Throws<InvalidOperationException>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("A", 3) }));        // karta nazywa sie jak tunel
-        Assert.Throws<InvalidOperationException>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = new WpisUslugi { Nazwa = "x", Tekst = "bzdura" } }));
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("nowa", 1) });
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 2).Id });
-        PracaUslugi n = Praca([]);
-        n.Wczytaj();
-        Assert.Equal(["nowa"], n.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Select(t => t.Nazwa));
+        ServiceCore p = CreateCore([]);
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("a", 1) });
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("b", 2) });
+        Assert.Throws<InvalidOperationException>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("A", 3) }));   // the adapter is named like the tunnel
+        Assert.Throws<InvalidOperationException>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = new ServiceEntry { Name = "x", ConfigText = "bzdura" } }));
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("nowa", 1) });
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Remove, Id = MakeEntry("", 2).Id });
+        ServiceCore n = CreateCore([]);
+        n.Load();
+        Assert.Equal(["nowa"], n.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Select(t => t.Name));
     }
 
     [Fact]
-    public void Nieudany_zapis_niczego_nie_zmienia()
+    public void Failed_save_changes_nothing()
     {
-        PracaUslugi p = Praca([]);
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
-        using var blokada = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        for (int i = 0; i < 2; i++) Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("b", 1) }));   // ponowienie nie moze udawac sukcesu
-        Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
-        Assert.Equal("a", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single().Nazwa);
+        ServiceCore p = CreateCore([]);
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("a", 1) });
+        using var blocker = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        for (int i = 0; i < 2; i++) Assert.ThrowsAny<Exception>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("b", 1) }));   // a retry must not pretend to succeed
+        Assert.ThrowsAny<Exception>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.Remove, Id = MakeEntry("", 1).Id }));
+        Assert.Equal("a", p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single().Name);
     }
 
     [Fact]
-    public void Nieudane_usuniecie_nie_zatrzymuje_tunelu_na_stale()
+    public void Failed_removal_does_not_stop_the_tunnel_for_good()
     {
-        List<string> polaczone = [];
-        PracaUslugi p = Praca(polaczone);
-        p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1), Sila = true });
-        using var blokada = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
-        Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Usun, Id = Wpis("", 1).Id }));
-        p.Tyknij();
-        Czekaj(() => polaczone.Count == 1);
+        List<string> connected = [];
+        ServiceCore p = CreateCore(connected);
+        p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("a", 1), Force = true });
+        using var blocker = new FileStream(Path.Combine(_folder, "tunele.dat"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        Assert.ThrowsAny<Exception>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.Remove, Id = MakeEntry("", 1).Id }));
+        p.Tick();
+        WaitFor(() => connected.Count == 1);
     }
 
     [Fact]
-    public void Nieczytelny_plik_nie_kasuje_tuneli()
+    public void Unreadable_file_does_not_delete_tunnels()
     {
-        string plik = Path.Combine(_folder, "tunele.dat");
-        Praca([]).Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("a", 1) });
-        byte[] dobry = File.ReadAllBytes(plik);
-        PracaUslugi p = Praca([]);
-        p.PrzerwaOdczytu = 1;
-        using (File.Open(plik, FileMode.Open, FileAccess.Read, FileShare.None))    // np. antywirus przy starcie Windows
+        string file = Path.Combine(_folder, "tunele.dat");
+        CreateCore([]).Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("a", 1) });
+        byte[] good = File.ReadAllBytes(file);
+        ServiceCore p = CreateCore([]);
+        p.ReadRetryDelay = 1;
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))   // for example an antivirus at Windows start
         {
-            p.Wczytaj();
-            Assert.ThrowsAny<Exception>(() => p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }));   // pusta lista kazalaby oknu usunac usluge
+            p.Load();
+            Assert.ThrowsAny<Exception>(() => p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }));   // an empty list would tell the window to remove the service
         }
-        p.Wylogowanie();
-        Assert.Equal(dobry, File.ReadAllBytes(plik));
-        p.Wczytaj();
-        Assert.Equal("a", p.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele.Single().Nazwa);
+        p.OnSignOut();
+        Assert.Equal(good, File.ReadAllBytes(file));
+        p.Load();
+        Assert.Equal("a", p.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels.Single().Name);
 
-        File.WriteAllText(plik, "zepsuty");
-        PracaUslugi n = Praca([]);
-        n.PrzerwaOdczytu = 1;
-        n.Wczytaj();
-        Assert.Empty(n.Wykonaj(new Rozkaz { Co = Rozkaz.Stan }).Tunele);
+        File.WriteAllText(file, "zepsuty");
+        ServiceCore n = CreateCore([]);
+        n.ReadRetryDelay = 1;
+        n.Load();
+        Assert.Empty(n.Execute(new ServiceCommand { Action = ServiceCommand.GetState }).Tunnels);
         Assert.Equal("zepsuty", File.ReadAllText(Directory.GetFiles(_folder, "*.uszkodzony").Single()));
     }
 
     [Fact]
-    public void Nastepny_tunel_czeka_az_poprzedni_zalozy_trasy()
+    public void Next_tunnel_waits_until_the_previous_one_has_routes()
     {
-        List<TunelProces> polaczone = [];
-        var p = new PracaUslugi(_folder)
+        List<TunnelProcess> connected = [];
+        var p = new ServiceCore(_folder)
         {
-            Planuj = (x, _, _) => new Zlecenie { Nazwa = x.Nazwa }, StartWindows = () => _start,
-            Laczenie = (t, _) => { t.Faza = Faza.Laczenie; polaczone.Add(t); return Task.CompletedTask; },
+            MakePlan = (x, _, _) => new WorkerRequest { Name = x.Name }, WindowsStart = () => _atStart,
+            ConnectTunnel = (t, _) => { t.Phase = TunnelPhase.Connecting; connected.Add(t); return Task.CompletedTask; },
         };
-        for (int i = 1; i < 3; i++) p.Wykonaj(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = Wpis("t" + i, i), Sila = true });
-        p.Tyknij();
-        Czekaj(() => polaczone.Count == 1);
+        for (int i = 1; i < 3; i++) p.Execute(new ServiceCommand { Action = ServiceCommand.Set, Entry = MakeEntry("t" + i, i), Force = true });
+        p.Tick();
+        WaitFor(() => connected.Count == 1);
         Thread.Sleep(600);
-        Assert.Single(polaczone);
-        polaczone[0].Faza = Faza.Polaczony;
-        Czekaj(() => polaczone.Count == 2);
+        Assert.Single(connected);
+        connected[0].Phase = TunnelPhase.Connected;
+        WaitFor(() => connected.Count == 2);
     }
 
     [Fact]
-    public async Task Milczacy_klient_nie_wylacza_kanalu()
+    public async Task Silent_client_does_not_block_the_pipe()
     {
-        string nazwa = "wgfrog-test-" + Guid.NewGuid().ToString("N");
-        using var koniec = new CancellationTokenSource();
-        int przedtem = UslugaWindows.CzasKlienta;
-        UslugaWindows.CzasKlienta = 700;
+        string name = "wgfrog-test-" + Guid.NewGuid().ToString("N");
+        using var stop = new CancellationTokenSource();
+        int earlier = WindowsService.ClientTimeout;
+        WindowsService.ClientTimeout = 700;
         try
         {
-            Task serwer = UslugaWindows.Obsluguj(() => new NamedPipeServerStream(nazwa, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous), Praca([]), false, koniec.Token);
-            using (var milczy = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous))
+            Task server = WindowsService.Serve(() => new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous), CreateCore([]), false, stop.Token);
+            using (var silent = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous))
             {
-                await milczy.ConnectAsync(5000);
+                await silent.ConnectAsync(5000);
                 await Task.Delay(1500);
             }
-            using var k = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var k = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
             await k.ConnectAsync(5000);
             await k.WriteAsync(Encoding.UTF8.GetBytes("""{"Co":"stan"}""" + "\n"));
             Assert.NotNull(await new StreamReader(k, Encoding.UTF8).ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-            koniec.Cancel();
-            await serwer.WaitAsync(TimeSpan.FromSeconds(5));
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
         }
-        finally { UslugaWindows.CzasKlienta = przedtem; }
+        finally { WindowsService.ClientTimeout = earlier; }
     }
 
     [Fact]
-    public async Task Kanal_przenosi_polecenia_i_bledy()
+    public async Task Pipe_carries_commands_and_errors()
     {
-        PracaUslugi p = Praca([]);
-        string nazwa = "wgfrog-test-" + Guid.NewGuid().ToString("N");
-        async Task<Odpowiedz> Przez(string linia)
+        ServiceCore p = CreateCore([]);
+        string name = "wgfrog-test-" + Guid.NewGuid().ToString("N");
+        async Task<ServiceReply> ThroughPipe(string line)
         {
-            using var s = new NamedPipeServerStream(nazwa, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            Task serwer = Task.Run(async () => { await s.WaitForConnectionAsync(); await UslugaWindows.Odpowiedz(s, p); });
-            using var k = new NamedPipeClientStream(".", nazwa, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var s = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            Task server = Task.Run(async () => { await s.WaitForConnectionAsync(); await WindowsService.Answer(s, p); });
+            using var k = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
             await k.ConnectAsync(5000);
-            await k.WriteAsync(Encoding.UTF8.GetBytes(linia + "\n"));
-            string odp = (await new StreamReader(k, Encoding.UTF8).ReadLineAsync())!;
-            await serwer;
-            return JsonSerializer.Deserialize(odp, JsonUslugi.Default.Odpowiedz)!;
+            await k.WriteAsync(Encoding.UTF8.GetBytes(line + "\n"));
+            string reply = (await new StreamReader(k, Encoding.UTF8).ReadLineAsync())!;
+            await server;
+            return JsonSerializer.Deserialize(reply, ServiceJson.Default.ServiceReply)!;
         }
-        WpisUslugi duzy = Wpis("łódź", 1);
-        duzy.Tekst += "# " + new string('x', 20_000) + "\r\n";                     // wiecej niz jeden odczyt
-        Assert.Null((await Przez(JsonSerializer.Serialize(new Rozkaz { Co = Rozkaz.Ustaw, Wpis = duzy }, JsonUslugi.Default.Rozkaz))).Blad);
-        Assert.Equal("łódź", (await Przez("""{"Co":"stan"}""")).Tunele.Single().Nazwa);
-        Assert.Contains("nie zna polecenia", (await Przez("""{"Co":"nowosc"}""")).Blad);
-        Assert.NotNull((await Przez("to nie json")).Blad);
+        ServiceEntry big = MakeEntry("łódź", 1);
+        big.ConfigText += "# " + new string('x', 20_000) + "\r\n";   // more than one read
+        Assert.Null((await ThroughPipe(JsonSerializer.Serialize(new ServiceCommand { Action = ServiceCommand.Set, Entry = big }, ServiceJson.Default.ServiceCommand))).Error);
+        Assert.Equal("łódź", (await ThroughPipe("""{"Co":"stan"}""")).Tunnels.Single().Name);
+        Assert.Contains("nie zna polecenia", (await ThroughPipe("""{"Co":"nowosc"}""")).Error);
+        Assert.NotNull((await ThroughPipe("to nie json")).Error);
     }
 
     [Fact]
-    public void Dostep_maja_tylko_system_i_administratorzy()
+    public void Only_system_and_administrators_have_access()
     {
-        string[] wolno = ["S-1-5-18", "S-1-5-32-544"];
-        DirectorySecurity f = InstalatorUslugi.TylkoSystem();
+        string[] allowed = ["S-1-5-18", "S-1-5-32-544"];
+        DirectorySecurity f = ServiceInstaller.SystemOnlyAccess();
         Assert.True(f.AreAccessRulesProtected);
-        Assert.Equal(wolno, f.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
-        var k = UslugaWindows.Uprawnienia().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
-        Assert.Equal(wolno, k.Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
-        Assert.Equal("S-1-5-2", k.Single(r => r.AccessControlType == AccessControlType.Deny).IdentityReference.Value);   // dostep przez siec
-        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), InstalatorUslugi.Plik);
+        Assert.Equal(allowed, f.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
+        var k = WindowsService.BuildAccess().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
+        Assert.Equal(allowed, k.Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value).Order());
+        Assert.Equal("S-1-5-2", k.Single(r => r.AccessControlType == AccessControlType.Deny).IdentityReference.Value);   // access over the network
+        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ServiceInstaller.FilePath);
     }
 
     [Fact]
-    public async Task Tunel_w_oknie_pokazuje_stan_uslugi()
+    public async Task Tunnel_in_the_window_shows_the_service_state()
     {
-        List<string> polecenia = [];
-        var usluga = new KlientUslugi { Zamiast = r => { polecenia.Add(r.Co); return r.Co == Rozkaz.Polacz && polecenia.Count > 2 ? throw new InvalidOperationException("odmowa") : Task.FromResult(new Odpowiedz()); } };
-        var t = new TunelProces(Wpis("biuro", 1).NaProfil(), _ => { }) { Usluga = usluga };
-        long przed = Environment.TickCount64;
+        List<string> commands = [];
+        var service = new ServiceClient { TestTransport = r => { commands.Add(r.Action); return r.Action == ServiceCommand.Connect && commands.Count > 2 ? throw new InvalidOperationException("odmowa") : Task.FromResult(new ServiceReply()); } };
+        var t = new TunnelProcess(MakeEntry("biuro", 1).ToProfile(), _ => { }) { Service = service };
+        long before = Environment.TickCount64;
         await Task.Delay(40);
-        await t.Polacz(new Zlecenie());
-        Assert.Equal(Faza.Laczenie, t.Faza);
-        t.Przyjmij(new StanWUsludze { Faza = Faza.Rozlaczony }, przed);             // odpowiedz sprzed polecenia
-        Assert.Equal(Faza.Laczenie, t.Faza);
+        await t.Connect(new WorkerRequest());
+        Assert.Equal(TunnelPhase.Connecting, t.Phase);
+        t.Accept(new ServiceTunnelState { Phase = TunnelPhase.Disconnected }, before);   // a reply from before the command
+        Assert.Equal(TunnelPhase.Connecting, t.Phase);
         await Task.Delay(40);
-        t.Przyjmij(new StanWUsludze { Faza = Faza.Polaczony, OdUtc = DateTime.UtcNow, Stan = new StanTunelu { Uzgodnienie = 3 }, Trasy = ["10.8.1.0/24"] }, Environment.TickCount64);
-        Assert.Equal(Widok.Polaczony, t.Widok);
-        Assert.Equal("10.8.1.0/24", t.Ostatnie!.Trasy.Single());
-        await t.Rozlacz(false);
-        Assert.Equal(Faza.Rozlaczony, t.Faza);
-        await t.Polacz(new Zlecenie());
-        Assert.Equal((Faza.Blad, "odmowa"), (t.Faza, t.Blad));
-        Assert.Equal([Rozkaz.Polacz, Rozkaz.Rozlacz, Rozkaz.Polacz], polecenia);
+        t.Accept(new ServiceTunnelState { Phase = TunnelPhase.Connected, SinceUtc = DateTime.UtcNow, Status = new TunnelStatus { Handshake = 3 }, Routes = ["10.8.1.0/24"] }, Environment.TickCount64);
+        Assert.Equal(TunnelView.Connected, t.View);
+        Assert.Equal("10.8.1.0/24", t.LastRequest!.Routes.Single());
+        await t.Disconnect(false);
+        Assert.Equal(TunnelPhase.Disconnected, t.Phase);
+        await t.Connect(new WorkerRequest());
+        Assert.Equal((TunnelPhase.Error, "odmowa"), (t.Phase, t.Error));
+        Assert.Equal([ServiceCommand.Connect, ServiceCommand.Disconnect, ServiceCommand.Connect], commands);
     }
 
     [Fact]
-    public void Nieudana_aktualizacja_przywraca_poprzednie_pliki()
+    public void Failed_update_restores_previous_files()
     {
-        string f = Path.Combine(Path.GetTempPath(), "wgfrog-" + Guid.NewGuid().ToString("N")), nowe = Path.Combine(f, "nowe"), stare = Path.Combine(f, "stare");
+        string f = Path.Combine(Path.GetTempPath(), "wgfrog-" + Guid.NewGuid().ToString("N")), fresh = Path.Combine(f, "nowe"), old = Path.Combine(f, "stare");
         string Exe(string w) => Path.Combine(w, "a.exe");
         string Dll(string w) => Path.Combine(w, "sterownik", "b.dll");
-        void Zapisz(string w, string tresc)
+        void Save(string w, string content)
         {
             Directory.CreateDirectory(Path.Combine(w, "sterownik"));
-            File.WriteAllText(Exe(w), tresc);
-            File.WriteAllText(Dll(w), tresc);
+            File.WriteAllText(Exe(w), content);
+            File.WriteAllText(Dll(w), content);
         }
         try
         {
-            Zapisz(f, "1");
-            Zapisz(nowe, "2");
-            using (File.Open(Dll(f), FileMode.Open, FileAccess.Read, FileShare.Read))   // antywirus trzyma jeden plik
-                Assert.ThrowsAny<Exception>(() => InstalatorUslugi.Podmien(nowe, stare));
-            InstalatorUslugi.Przywroc(stare);
+            Save(f, "1");
+            Save(fresh, "2");
+            using (File.Open(Dll(f), FileMode.Open, FileAccess.Read, FileShare.Read))   // an antivirus holds one file
+                Assert.ThrowsAny<Exception>(() => ServiceInstaller.Swap(fresh, old));
+            ServiceInstaller.Restore(old);
             Assert.Equal(("1", "1"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
-            Zapisz(nowe, "3");
-            InstalatorUslugi.Podmien(nowe, stare);
+            Save(fresh, "3");
+            ServiceInstaller.Swap(fresh, old);
             Assert.Equal(("3", "3"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
-            InstalatorUslugi.Przywroc(stare);
+            ServiceInstaller.Restore(old);
             Assert.Equal(("1", "1"), (File.ReadAllText(Exe(f)), File.ReadAllText(Dll(f))));
-            Assert.False(Directory.Exists(stare) || Directory.Exists(nowe));
+            Assert.False(Directory.Exists(old) || Directory.Exists(fresh));
         }
         finally { Directory.Delete(f, true); }
     }
 
     [Fact]
-    public void Cofniecie_usuwa_pliki_dodane_przez_nowa_wersje()
+    public void Rollback_removes_files_added_by_the_new_version()
     {
-        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, nowe = Path.Combine(f, "nowe"), stare = Path.Combine(f, "stare");
-        void Plik(string tresc, params string[] p)
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, fresh = Path.Combine(f, "nowe"), old = Path.Combine(f, "stare");
+        void WriteFile(string content, params string[] p)
         {
-            string plik = Path.Combine([f, .. p]);
-            Directory.CreateDirectory(Path.GetDirectoryName(plik)!);
-            File.WriteAllText(plik, tresc);
+            string file = Path.Combine([f, .. p]);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, content);
         }
-        string[] Sa() => [.. Directory.GetFiles(f, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(f, p) + "=" + File.ReadAllText(p)).Order()];
+        string[] AssertPresent() => [.. Directory.GetFiles(f, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(f, p) + "=" + File.ReadAllText(p)).Order()];
         try
         {
-            Plik("1", "a.exe");
-            Plik("klucze", "dane", "tunele.dat");
-            string[] przed = Sa();
-            void Nowe() { Plik("2", "nowe", "a.exe"); Plik("2", "nowe", "b.dll"); Plik("2", "nowe", "x", "y", "łódź.dll"); }
-            Nowe();
-            InstalatorUslugi.Podmien(nowe, stare);
+            WriteFile("1", "a.exe");
+            WriteFile("klucze", "dane", "tunele.dat");
+            string[] before = AssertPresent();
+            void WriteNew() { WriteFile("2", "nowe", "a.exe"); WriteFile("2", "nowe", "b.dll"); WriteFile("2", "nowe", "x", "y", "łódź.dll"); }
+            WriteNew();
+            ServiceInstaller.Swap(fresh, old);
             Assert.True(File.Exists(Path.Combine(f, "x", "y", "łódź.dll")));
-            InstalatorUslugi.Przywroc(stare);
-            Assert.Equal(przed, Sa());
+            ServiceInstaller.Restore(old);
+            Assert.Equal(before, AssertPresent());
             Assert.False(Directory.Exists(Path.Combine(f, "x")));
 
-            Nowe();
-            using (File.Open(Path.Combine(nowe, "x", "y", "łódź.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))   // blad w polowie podmiany
-                Assert.ThrowsAny<Exception>(() => InstalatorUslugi.Podmien(nowe, stare));
-            InstalatorUslugi.Przywroc(stare);
-            Directory.Delete(nowe, true);
-            Assert.Equal(przed, Sa());
+            WriteNew();
+            using (File.Open(Path.Combine(fresh, "x", "y", "łódź.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))   // an error halfway through the swap
+                Assert.ThrowsAny<Exception>(() => ServiceInstaller.Swap(fresh, old));
+            ServiceInstaller.Restore(old);
+            Directory.Delete(fresh, true);
+            Assert.Equal(before, AssertPresent());
         }
         finally { Directory.Delete(f, true); }
     }
 
     [Fact]
-    public void Do_uslugi_trafiaja_tylko_oryginalne_biblioteki()
+    public void Service_gets_only_genuine_libraries()
     {
-        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, zrodlo = Path.Combine(f, "z"), cel = Path.Combine(f, "c");
-        string sterownik = Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard");
+        string f = Directory.CreateTempSubdirectory("wgfrog").FullName, source = Path.Combine(f, "z"), target = Path.Combine(f, "c");
+        string driver = Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard");
         try
         {
-            Oryginal.KopiujBiblioteki(sterownik, zrodlo);   // zgodnosc sum z plikami w projekcie
-            Assert.Equal(Oryginal.Biblioteki.Keys.Order(), Directory.GetFiles(zrodlo, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(zrodlo, p)).Order());
-            string obcy = Path.Combine(zrodlo, "amd64", "version.dll");
-            File.WriteAllText(obcy, "obcy");
-            Oryginal.KopiujBiblioteki(zrodlo, cel);
-            Assert.False(File.Exists(Path.Combine(cel, "amd64", "version.dll")));
-            using (FileStream p = File.OpenWrite(Path.Combine(zrodlo, "arm64", "wireguard.dll"))) p.WriteByte(0);
-            Assert.Contains("wireguard.dll", Assert.Throws<InvalidOperationException>(() => Oryginal.KopiujBiblioteki(zrodlo, cel)).Message);
+            GenuineFiles.CopyLibraries(driver, source);   // the hashes match the files in the project
+            Assert.Equal(GenuineFiles.Libraries.Keys.Order(), Directory.GetFiles(source, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(source, p)).Order());
+            string foreign = Path.Combine(source, "amd64", "version.dll");
+            File.WriteAllText(foreign, "obcy");
+            GenuineFiles.CopyLibraries(source, target);
+            Assert.False(File.Exists(Path.Combine(target, "amd64", "version.dll")));
+            using (FileStream p = File.OpenWrite(Path.Combine(source, "arm64", "wireguard.dll"))) p.WriteByte(0);
+            Assert.Contains("wireguard.dll", Assert.Throws<InvalidOperationException>(() => GenuineFiles.CopyLibraries(source, target)).Message);
         }
         finally { Directory.Delete(f, true); }
     }
 
     [Fact]
-    public void Podlozony_plik_o_nazwie_uruchomionego_jest_rozpoznany()
+    public void File_planted_under_the_running_name_is_recognized()
     {
         string f = Directory.CreateTempSubdirectory("wgfrog").FullName, a = Path.Combine(f, "a.dll"), b = Path.Combine(f, "b.dll");
-        string wzor = Path.Combine(Environment.SystemDirectory, "version.dll");
-        File.Copy(wzor, a);
-        nint modul = System.Runtime.InteropServices.NativeLibrary.Load(a);
-        bool Ten(string plik) { using FileStream p = new(plik, FileMode.Open, FileAccess.Read, FileShare.Read); return Oryginal.ToObraz(p.SafeFileHandle, modul); }
+        string pattern = Path.Combine(Environment.SystemDirectory, "version.dll");
+        File.Copy(pattern, a);
+        nint module = System.Runtime.InteropServices.NativeLibrary.Load(a);
+        bool IsThis(string file) { using FileStream p = new(file, FileMode.Open, FileAccess.Read, FileShare.Read); return GenuineFiles.IsImageOf(p.SafeFileHandle, module); }
         try
         {
-            Assert.True(Ten(a));
-            File.Move(a, b);      // wczytanego pliku nie da sie nadpisac, ale mozna go przemianowac
-            File.Copy(wzor, a);
-            Assert.False(Ten(a));
-            Assert.True(Ten(b));
-            string kopia = Path.Combine(f, "kopia.exe");
-            Oryginal.KopiujProgram(Environment.ProcessPath!, kopia);
-            Assert.Equal(File.ReadAllBytes(Environment.ProcessPath!), File.ReadAllBytes(kopia));
-            Assert.Throws<InvalidOperationException>(() => Oryginal.KopiujProgram(a, kopia));
-            using (Oryginal.Zablokuj(b))
+            Assert.True(IsThis(a));
+            File.Move(a, b);   // a loaded file cannot be overwritten, but it can be renamed
+            File.Copy(pattern, a);
+            Assert.False(IsThis(a));
+            Assert.True(IsThis(b));
+            string backup = Path.Combine(f, "kopia.exe");
+            GenuineFiles.CopyProgram(Environment.ProcessPath!, backup);
+            Assert.Equal(File.ReadAllBytes(Environment.ProcessPath!), File.ReadAllBytes(backup));
+            Assert.Throws<InvalidOperationException>(() => GenuineFiles.CopyProgram(a, backup));
+            using (GenuineFiles.LockFile(b))
             {
                 Assert.Throws<IOException>(() => File.Move(b, b + "2"));
-                Assert.True(Ten(b));
+                Assert.True(IsThis(b));
             }
         }
         finally
         {
-            System.Runtime.InteropServices.NativeLibrary.Free(modul);
+            System.Runtime.InteropServices.NativeLibrary.Free(module);
             Directory.Delete(f, true);
         }
     }

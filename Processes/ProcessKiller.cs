@@ -2,65 +2,65 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.NetworkInformation;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Usluga;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Service;
+using FrogVXLAN.Security;
 
-namespace FrogVXLAN.Procesy;
+namespace FrogVXLAN.Processes;
 
-/// <summary>Konczenie na sile i sprzatanie po tunelach, ktore nie odpowiadaja.</summary>
-public static class Ubijanie
+/// <summary>Killing and cleaning up after tunnels that do not respond.</summary>
+public static class ProcessKiller
 {
-    /// <summary>False, gdy proces nadal istnieje, czyli trzyma go sterownik.</summary>
-    public static bool Zabij(int pid, int czekaj)
+    /// <summary>False when the process still exists, meaning the driver holds it.</summary>
+    public static bool Kill(int pid, int wait)
     {
         try
         {
             using Process p = Process.GetProcessById(pid);
             p.Kill();
-            return p.WaitForExit(czekaj);
+            return p.WaitForExit(wait);
         }
-        catch (ArgumentException) { return true; }   // juz go nie ma
+        catch (ArgumentException) { return true; }   // it is already gone
         catch (InvalidOperationException) { return true; }
         catch (Win32Exception) { return false; }
     }
 
     /// <summary>
-    /// Inne procesy tego programu: z tego samego pliku i z drugiego miejsca, z ktorego moglo dzialac poprzednie okno (folder programu
-    /// albo kopia startujaca z Windows). Wolac, gdy wiadomo, ze drugie okno nie dziala.
+    /// Other processes of this program: from the same file and from the other place the previous window may have run from (the program folder
+    /// or the copy started with Windows). Call when it is known that no other window is running.
     /// </summary>
-    public static List<int> Pozostale() => [.. Procesy(Environment.ProcessPath!), .. Procesy(StartZWindows.ToJa ? Path.Combine(Dane.Folder, "WG-Frog.exe") : StartZWindows.Plik)];
+    public static List<int> Leftovers() => [.. FindProcesses(Environment.ProcessPath!), .. FindProcesses(WindowsStartup.IsThisProcess ? Path.Combine(UserData.Folder, "WG-Frog.exe") : WindowsStartup.FilePath)];
 
-    /// <summary>Usluga dziala z wlasnego pliku, wiec sprzatanie po oknie jej nie rusza.</summary>
-    public static List<int> Procesy(string plik)
+    /// <summary>The service runs from its own file, so cleaning up after the window does not touch it.</summary>
+    public static List<int> FindProcesses(string file)
     {
-        var lista = new List<int>();
-        foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(plik)))
+        var list = new List<int>();
+        foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file)))
             using (p)
             {
                 try
                 {
-                    if (p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, plik, StringComparison.OrdinalIgnoreCase)) lista.Add(p.Id);
+                    if (p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, file, StringComparison.OrdinalIgnoreCase)) list.Add(p.Id);
                 }
-                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { /* wlasnie sie konczy */ }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException) { /* it is just ending */ }
             }
-        return lista;
+        return list;
     }
 
     /// <summary>
-    /// Karta gasnie razem z zabitym procesem, ale Windows zostawia po niej martwy wpis, ktory przy nastepnym polaczeniu
-    /// moglby zajmowac nazwe. Po grzecznym zamknieciu nie zostaje nic. Zwraca false, gdy karta nadal dziala.
+    /// The adapter goes down with the killed process, but Windows keeps a dead entry that could occupy the name at the next connection.
+    /// Nothing is left after a clean shutdown. Returns false when the adapter is still working.
     /// </summary>
-    public static bool UsunPozostalaKarte(string nazwa, IEnumerable<Guid> identyfikatory)
+    public static bool RemoveLeftoverAdapter(string name, IEnumerable<Guid> ids)
     {
-        long koniec = Environment.TickCount64 + 5000;
-        while (Stan(nazwa) == OperationalStatus.Up && Environment.TickCount64 < koniec) Thread.Sleep(100);
-        if (Stan(nazwa) == null) return true;
-        foreach (Guid id in identyfikatory) SystemSieci.Uruchom("pnputil.exe", "/remove-device", $@"SWD\WireGuard\{id:B}");
-        return Stan(nazwa) != OperationalStatus.Up;
+        long stop = Environment.TickCount64 + 5000;
+        while (AdapterState(name) == OperationalStatus.Up && Environment.TickCount64 < stop) Thread.Sleep(100);
+        if (AdapterState(name) == null) return true;
+        foreach (Guid id in ids) WindowsNetwork.Run("pnputil.exe", "/remove-device", $@"SWD\WireGuard\{id:B}");
+        return AdapterState(name) != OperationalStatus.Up;
     }
 
-    public static bool KartaDziala(string nazwa) => Stan(nazwa) == OperationalStatus.Up;
+    public static bool IsAdapterUp(string name) => AdapterState(name) == OperationalStatus.Up;
 
-    private static OperationalStatus? Stan(string nazwa) => NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == nazwa)?.OperationalStatus;
+    private static OperationalStatus? AdapterState(string name) => NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == name)?.OperationalStatus;
 }

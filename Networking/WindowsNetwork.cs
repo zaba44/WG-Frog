@@ -6,215 +6,215 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
-namespace FrogVXLAN.Siec;
+namespace FrogVXLAN.Networking;
 
-/// <summary>Interfejs, ktorym Windows wysyla pakiety do VTEP-a.</summary>
-public sealed record Trasa(Droga Droga, string Nazwa, string Opis, int Mtu)
+/// <summary>The interface through which Windows sends packets to the VTEP.</summary>
+public sealed record NetworkRoute(NetworkPath Path, string Name, string Description, int Mtu)
 {
-    public bool WireGuard => Opis.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)
-                          || Opis.Contains("WireSock", StringComparison.OrdinalIgnoreCase);
+    public bool WireGuard => Description.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)
+                          || Description.Contains("WireSock", StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed record ParametryIp(int Metryka, int Mtu, bool PominTraseDomyslna);
+public sealed record IpParameters(int Metric, int Mtu, bool IgnoreDefaultRoute);
 
-/// <summary>Trasy, MTU, metryka i regula zapory.</summary>
-public static unsafe partial class SystemSieci
+/// <summary>Routes, MTU, metric and the firewall rule.</summary>
+public static unsafe partial class WindowsNetwork
 {
-    /// <summary>Wyzsza niz kazda zwykla karta, zeby tunel nigdy nie byl wybierany przed nia.</summary>
-    public const int Metryka = 9000;
+    /// <summary>Higher than any regular adapter, so that the tunnel is never preferred over one.</summary>
+    public const int Metric = 9000;
 
-    // Reguly usuwamy po nazwie, wiec usluga ma wlasne. Inaczej zamkniecie okna zabieraloby je dzialajacym tunelom uslugi.
-    private static readonly string Czyje = Usluga.InstalatorUslugi.ToJa ? ", usluga)" : ")";
-    private static readonly string NazwaReguly = "FrogVXLAN (odbior VXLAN" + Czyje, NazwaRegulyWg = "FrogVXLAN (WireGuard" + Czyje;
+    // Rules are removed by name, so the service has its own. Otherwise closing the window would take them away from the service's running tunnels.
+    private static readonly string OwnerSuffix = Service.ServiceInstaller.IsThisProcess ? ", usluga)" : ")";
+    private static readonly string RuleName = "FrogVXLAN (odbior VXLAN" + OwnerSuffix, WireGuardRuleName = "FrogVXLAN (WireGuard" + OwnerSuffix;
 
-    // MIB_IPINTERFACE_ROW (netioapi.h), 168 bajtow. Zmieniamy w nim kilka pol, reszta wraca taka, jaka przyszla.
-    private const int RozmiarWiersza = 168, PoleIndeks = 16, PoleAutoMetryka = 44, PoleOgloszenia = 52, PoleDuplikaty = 56, PoleSitePrefix = 144,
-                      PoleMetryka = 148, PoleMtu = 152, PolePominDomyslna = 166;
+    // MIB_IPINTERFACE_ROW (netioapi.h), 168 bytes. We change a few fields; the rest goes back as it came.
+    private const int RowSize = 168, OffsetIndex = 16, OffsetAutoMetric = 44, OffsetRouterDiscovery = 52, OffsetDadTransmits = 56, OffsetSitePrefix = 144,
+                      OffsetMetric = 148, OffsetMtu = 152, OffsetIgnoreDefault = 166;
 
     [LibraryImport("iphlpapi.dll")] private static partial void InitializeIpInterfaceEntry(byte* row);
     [LibraryImport("iphlpapi.dll")] private static partial int GetIpInterfaceEntry(byte* row);
     [LibraryImport("iphlpapi.dll")] private static partial int SetIpInterfaceEntry(byte* row);
     [LibraryImport("iphlpapi.dll")]
-    private static partial int GetBestRoute2(ulong* luid, uint indeks, byte* zrodlo, byte* cel, uint opcje, byte* trasa, byte* najlepszeZrodlo);
+    private static partial int GetBestRoute2(ulong* luid, uint index, byte* source, byte* target, uint options, byte* route, byte* bestSource);
 
-    /// <summary>Najlepsza trasa do adresu albo null, gdy nie ma zadnej.</summary>
-    public static Trasa? ZnajdzTrase(IPAddress cel)
+    /// <summary>The best route to an address, or null when there is none.</summary>
+    public static NetworkRoute? FindRoute(IPAddress target)
     {
-        byte* adres = stackalloc byte[28];       // SOCKADDR_INET
-        byte* zrodlo = stackalloc byte[28];
-        byte* wiersz = stackalloc byte[104];     // MIB_IPFORWARD_ROW2
-        new Span<byte>(adres, 28).Clear();
-        *(ushort*)adres = (ushort)AddressFamily.InterNetwork;
-        cel.TryWriteBytes(new Span<byte>(adres + 4, 4), out _);
-        if (GetBestRoute2(null, 0, null, adres, 0, wiersz, zrodlo) != 0) return null;
+        byte* address = stackalloc byte[28];   // SOCKADDR_INET
+        byte* source = stackalloc byte[28];
+        byte* row = stackalloc byte[104];   // MIB_IPFORWARD_ROW2
+        new Span<byte>(address, 28).Clear();
+        *(ushort*)address = (ushort)AddressFamily.InterNetwork;
+        target.TryWriteBytes(new Span<byte>(address + 4, 4), out _);
+        if (GetBestRoute2(null, 0, null, address, 0, row, source) != 0) return null;
 
-        int indeks = *(int*)(wiersz + 8);
-        var moj = new IPAddress(new ReadOnlySpan<byte>(zrodlo + 4, 4));
-        NetworkInterface? ni = ZnajdzInterfejs(indeks);
-        int mtu = Odczytaj(indeks, AddressFamily.InterNetwork)?.Mtu ?? 0;
-        if (mtu < 0) mtu = 0;   // petla zwrotna ma 4294967295, czyli bez ograniczenia
-        return new Trasa(new Droga(moj, indeks), ni?.Name ?? T($"interfejs {indeks}", $"interface {indeks}"), ni?.Description ?? "", mtu);
+        int index = *(int*)(row + 8);
+        var mine = new IPAddress(new ReadOnlySpan<byte>(source + 4, 4));
+        NetworkInterface? ni = FindInterface(index);
+        int mtu = ReadParameters(index, AddressFamily.InterNetwork)?.Mtu ?? 0;
+        if (mtu < 0) mtu = 0;   // the loopback has 4294967295, meaning no limit
+        return new NetworkRoute(new NetworkPath(mine, index), ni?.Name ?? T($"interfejs {index}", $"interface {index}"), ni?.Description ?? "", mtu);
     }
 
-    /// <summary>Sama odpowiedz, bez szukania karty, bo pyta o to co sekunde kazdy tunel.</summary>
-    public static bool JestTrasa(IPAddress cel)
+    /// <summary>Just the answer, without looking up the adapter, because every tunnel asks every second.</summary>
+    public static bool HasRoute(IPAddress target)
     {
-        byte* adres = stackalloc byte[28], zrodlo = stackalloc byte[28], wiersz = stackalloc byte[104];
-        bool v4 = cel.AddressFamily == AddressFamily.InterNetwork;
-        new Span<byte>(adres, 28).Clear();
-        *(ushort*)adres = (ushort)cel.AddressFamily;
-        cel.TryWriteBytes(new Span<byte>(adres + (v4 ? 4 : 8), v4 ? 4 : 16), out _);
-        return GetBestRoute2(null, 0, null, adres, 0, wiersz, zrodlo) == 0;
+        byte* address = stackalloc byte[28], source = stackalloc byte[28], row = stackalloc byte[104];
+        bool v4 = target.AddressFamily == AddressFamily.InterNetwork;
+        new Span<byte>(address, 28).Clear();
+        *(ushort*)address = (ushort)target.AddressFamily;
+        target.TryWriteBytes(new Span<byte>(address + (v4 ? 4 : 8), v4 ? 4 : 16), out _);
+        return GetBestRoute2(null, 0, null, address, 0, row, source) == 0;
     }
 
-    public static NetworkInterface? ZnajdzInterfejs(int indeks)
+    public static NetworkInterface? FindInterface(int index)
     {
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
-            if (IndeksIPv4(ni) == indeks) return ni;
+            if (IPv4Index(ni) == index) return ni;
         return null;
     }
 
-    public static int IndeksIPv4(NetworkInterface ni)
+    public static int IPv4Index(NetworkInterface ni)
     {
         try { return ni.GetIPProperties().GetIPv4Properties()?.Index ?? 0; }
         catch (NetworkInformationException) { return 0; }
     }
 
-    private static int Pobierz(int indeks, AddressFamily rodzina, byte* w)
+    private static int LoadRow(int index, AddressFamily family, byte* w)
     {
         InitializeIpInterfaceEntry(w);
-        *(ushort*)w = (ushort)rodzina;
-        *(int*)(w + PoleIndeks) = indeks;
+        *(ushort*)w = (ushort)family;
+        *(int*)(w + OffsetIndex) = index;
         return GetIpInterfaceEntry(w);
     }
 
-    public static ParametryIp? Odczytaj(int indeks, AddressFamily rodzina)
+    public static IpParameters? ReadParameters(int index, AddressFamily family)
     {
-        byte* w = stackalloc byte[RozmiarWiersza];
-        if (Pobierz(indeks, rodzina, w) != 0) return null;
-        return new ParametryIp(*(int*)(w + PoleMetryka), *(int*)(w + PoleMtu), w[PolePominDomyslna] != 0);
+        byte* w = stackalloc byte[RowSize];
+        if (LoadRow(index, family, w) != 0) return null;
+        return new IpParameters(*(int*)(w + OffsetMetric), *(int*)(w + OffsetMtu), w[OffsetIgnoreDefault] != 0);
     }
 
     /// <summary>
-    /// MTU, stala wysoka metryka i pomijanie trasy domyslnej. Trasa domyslna z DHCP (albo z ogloszen IPv6)
-    /// moglaby przejac ruch, po ktorym idzie sam tunel. Windows nadal pokazuje ja w tabeli tras, ale jej nie uzywa.
+    /// MTU, a fixed high metric and ignoring the default route. A default route from DHCP (or from IPv6 advertisements)
+    /// could take over the traffic the tunnel itself runs on. Windows still shows it in the routing table but does not use it.
     /// </summary>
-    public static void Ustaw(int indeks, AddressFamily rodzina, int mtu)
+    public static void ApplyVxlan(int index, AddressFamily family, int mtu)
     {
-        byte* w = stackalloc byte[RozmiarWiersza];
-        int blad = Pobierz(indeks, rodzina, w);
-        if (blad == 0)
+        byte* w = stackalloc byte[RowSize];
+        int error = LoadRow(index, family, w);
+        if (error == 0)
         {
-            if (rodzina == AddressFamily.InterNetwork) *(int*)(w + PoleSitePrefix) = 0;   // wymog SetIpInterfaceEntry
-            w[PoleAutoMetryka] = 0;
-            *(int*)(w + PoleMetryka) = Metryka;
-            *(int*)(w + PoleMtu) = mtu;
-            w[PolePominDomyslna] = 1;
-            blad = SetIpInterfaceEntry(w);
+            if (family == AddressFamily.InterNetwork) *(int*)(w + OffsetSitePrefix) = 0;   // required by SetIpInterfaceEntry
+            w[OffsetAutoMetric] = 0;
+            *(int*)(w + OffsetMetric) = Metric;
+            *(int*)(w + OffsetMtu) = mtu;
+            w[OffsetIgnoreDefault] = 1;
+            error = SetIpInterfaceEntry(w);
         }
-        if (blad != 0) throw new Win32Exception(blad);
+        if (error != 0) throw new Win32Exception(error);
     }
 
-    /// <summary>Karta WireGuard: metryka automatyczna albo 0, gdy tunel ma niesc caly internet; bez ogloszen routera i szukania duplikatow.</summary>
-    public static void UstawWg(int indeks, AddressFamily rodzina, int mtu, bool domyslna)
+    /// <summary>The WireGuard adapter: automatic metric, or 0 when the tunnel carries the whole internet; no router discovery and no duplicate address detection.</summary>
+    public static void ApplyWireGuard(int index, AddressFamily family, int mtu, bool isDefault)
     {
-        byte* w = stackalloc byte[RozmiarWiersza];
-        for (int proba = 0; ; proba++)
+        byte* w = stackalloc byte[RowSize];
+        for (int attempt = 0; ; attempt++)
         {
-            int blad = Pobierz(indeks, rodzina, w);
-            if (blad == 0)
+            int error = LoadRow(index, family, w);
+            if (error == 0)
             {
-                if (rodzina == AddressFamily.InterNetwork) *(int*)(w + PoleSitePrefix) = 0;
-                w[PoleAutoMetryka] = (byte)(domyslna ? 0 : 1);
-                if (domyslna) *(int*)(w + PoleMetryka) = 0;
-                *(int*)(w + PoleMtu) = mtu;
-                *(int*)(w + PoleOgloszenia) = 0;
-                *(int*)(w + PoleDuplikaty) = 0;
-                blad = SetIpInterfaceEntry(w);
+                if (family == AddressFamily.InterNetwork) *(int*)(w + OffsetSitePrefix) = 0;
+                w[OffsetAutoMetric] = (byte)(isDefault ? 0 : 1);
+                if (isDefault) *(int*)(w + OffsetMetric) = 0;
+                *(int*)(w + OffsetMtu) = mtu;
+                *(int*)(w + OffsetRouterDiscovery) = 0;
+                *(int*)(w + OffsetDadTransmits) = 0;
+                error = SetIpInterfaceEntry(w);
             }
-            if (blad == 0) return;
-            if (proba == 40)
+            if (error == 0) return;
+            if (attempt == 40)
             {
-                if (rodzina == AddressFamily.InterNetworkV6) return;   // IPv6 bywa w Windows wylaczone
-                throw new Win32Exception(blad);
+                if (family == AddressFamily.InterNetworkV6) return;   // IPv6 may be disabled in Windows
+                throw new Win32Exception(error);
             }
-            Thread.Sleep(rodzina == AddressFamily.InterNetworkV6 ? 25 : 100);
+            Thread.Sleep(family == AddressFamily.InterNetworkV6 ? 25 : 100);
         }
     }
 
     /// <summary>
-    /// Router wysyla VXLAN ze zmiennych portow, wiec zapora Windows nie rozpozna odpowiedzi i bez reguly je odrzuci.
-    /// Regula obejmuje tylko ten program, ten port i adres VTEP-a.
+    /// The router sends VXLAN from varying ports, so the Windows firewall does not recognize the reply and would drop it without a rule.
+    /// The rule covers only this program, this port and the VTEP address.
     /// </summary>
-    public static void DodajRegule(int port, IPAddress vtep)
+    public static void AddFirewallRule(int port, IPAddress vtep)
     {
-        UsunRegule();
-        var (kod, tekst) = Uruchom("netsh.exe", "advfirewall", "firewall", "add", "rule", "name=" + NazwaReguly, "dir=in", "action=allow",
+        RemoveFirewallRule();
+        var (code, text) = Run("netsh.exe", "advfirewall", "firewall", "add", "rule", "name=" + RuleName, "dir=in", "action=allow",
             "protocol=UDP", "localport=" + port, "remoteip=" + vtep, "program=" + Environment.ProcessPath, "profile=any");
-        if (kod != 0) throw new InvalidOperationException(T("Nie udało się dodać reguły zapory: ", "Could not add the firewall rule: ") + tekst);
+        if (code != 0) throw new InvalidOperationException(T("Nie udało się dodać reguły zapory: ", "Could not add the firewall rule: ") + text);
     }
 
-    public static void UsunRegule() => Uruchom("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=" + NazwaReguly);
+    public static void RemoveFirewallRule() => Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=" + RuleName);
 
     /// <summary>
-    /// WireGuard otwiera port w imieniu naszego procesu. Bez wczesniejszej reguly Windows pokazuje pytanie zapory, a po jego
-    /// zamknieciu sam zapisuje regule blokujaca caly program, ktora wygrywa z kazdym zezwoleniem. Port VXLAN zostaje poza
-    /// ta regula, bo ma wlasna, wezsza. Obcych pakietow WireGuard i tak nie przyjmie bez klucza.
+    /// WireGuard opens its port on behalf of our process. Without a rule made in advance Windows shows a firewall prompt and, once that is
+    /// closed, saves a rule blocking the whole program, which beats every allow rule. The VXLAN port stays outside
+    /// this rule, because it has its own, narrower one. WireGuard does not accept foreign packets without the key anyway.
     /// </summary>
-    public static void DodajReguleWg()
+    public static void AddWireGuardFirewallRule()
     {
-        UsunReguleWg();
-        var (kod, tekst) = Uruchom("netsh.exe", "advfirewall", "firewall", "add", "rule", "name=" + NazwaRegulyWg, "dir=in", "action=allow",
-            "protocol=UDP", $"localport=1024-{Vxlan.DomyslnyPort - 1},{Vxlan.DomyslnyPort + 1}-65535", "program=" + Environment.ProcessPath, "profile=any");
-        if (kod != 0) throw new InvalidOperationException(T("Nie udało się dodać reguły zapory: ", "Could not add the firewall rule: ") + tekst);
+        RemoveWireGuardFirewallRule();
+        var (code, text) = Run("netsh.exe", "advfirewall", "firewall", "add", "rule", "name=" + WireGuardRuleName, "dir=in", "action=allow",
+            "protocol=UDP", $"localport=1024-{Vxlan.DefaultPort - 1},{Vxlan.DefaultPort + 1}-65535", "program=" + Environment.ProcessPath, "profile=any");
+        if (code != 0) throw new InvalidOperationException(T("Nie udało się dodać reguły zapory: ", "Could not add the firewall rule: ") + text);
     }
 
-    public static void UsunReguleWg() => Uruchom("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=" + NazwaRegulyWg);
+    public static void RemoveWireGuardFirewallRule() => Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=" + WireGuardRuleName);
 
-    /// <summary>Czy w zaporze jest wlaczona regula blokujaca ruch przychodzacy UDP do tego programu.</summary>
-    public static bool ZaporaBlokujeProgram()
+    /// <summary>Whether the firewall has an enabled rule blocking inbound UDP to this program.</summary>
+    public static bool IsBlockedByFirewall()
     {
         using Microsoft.Win32.RegistryKey? k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules");
-        return k != null && k.GetValueNames().Any(n => k.GetValue(n) is string r && ToBlokada(r, Environment.ProcessPath!));
+        return k != null && k.GetValueNames().Any(n => k.GetValue(n) is string r && IsBlockRule(r, Environment.ProcessPath!));
     }
 
-    public static bool ToBlokada(string regula, string program)
+    public static bool IsBlockRule(string rule, string program)
     {
-        string[] p = regula.Split('|');
-        bool Ma(string s) => p.Contains(s, StringComparer.OrdinalIgnoreCase);
-        return Ma("Action=Block") && Ma("Active=TRUE") && Ma("Dir=In") && (Ma("Protocol=17") || !p.Any(x => x.StartsWith("Protocol=", StringComparison.OrdinalIgnoreCase)))
+        string[] p = rule.Split('|');
+        bool Has(string s) => p.Contains(s, StringComparer.OrdinalIgnoreCase);
+        return Has("Action=Block") && Has("Active=TRUE") && Has("Dir=In") && (Has("Protocol=17") || !p.Any(x => x.StartsWith("Protocol=", StringComparison.OrdinalIgnoreCase)))
             && p.Any(x => x.StartsWith("App=", StringComparison.OrdinalIgnoreCase)
                        && Environment.ExpandEnvironmentVariables(x[4..]).Equals(program, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
-    /// Usuwa tylko reguly, ktore znalazl ZaporaBlokujeProgram. Zezwolenia i blokady dodane recznie dla TCP zostaja.
-    /// Przez COM, bo netsh nie umie wybrac regul po tym, czy blokuja.
+    /// Removes only the rules found by IsBlockedByFirewall. Allow rules and blocks added by hand for TCP stay.
+    /// Through COM, because netsh cannot select rules by whether they block.
     /// </summary>
-    public static void ZdejmijBlokade()
+    public static void RemoveBlock()
     {
-        dynamic reguly = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!).Rules;
-        var blokady = new List<dynamic>();
-        foreach (dynamic r in reguly)
-            if (ToBlokada((int)r.Action, (bool)r.Enabled, (int)r.Direction, (int)r.Protocol, r.ApplicationName as string, Environment.ProcessPath!)) blokady.Add(r);
-        foreach (dynamic r in blokady)
+        dynamic rules = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!).Rules;
+        var blocks = new List<dynamic>();
+        foreach (dynamic r in rules)
+            if (IsBlockRule((int)r.Action, (bool)r.Enabled, (int)r.Direction, (int)r.Protocol, r.ApplicationName as string, Environment.ProcessPath!)) blocks.Add(r);
+        foreach (dynamic r in blocks)
         {
-            // Zapora usuwa tylko po nazwie, a te bywaja takie same, takze w zezwoleniach. Stad najpierw nazwa jedyna w systemie.
-            string nazwa = "WG-Frog " + Guid.NewGuid();
-            r.Name = nazwa;
-            reguly.Remove(nazwa);
+            // The firewall removes only by name, and names repeat, also among allow rules. So first give the rule a name unique in the system.
+            string name = "WG-Frog " + Guid.NewGuid();
+            r.Name = name;
+            rules.Remove(name);
         }
-        if (ZaporaBlokujeProgram()) throw new InvalidOperationException(T("Windows nie pozwolił usunąć blokady. Sprawdź reguły przychodzące w Zaporze Windows.", "Windows did not allow the block to be removed. Check the inbound rules in Windows Firewall."));
+        if (IsBlockedByFirewall()) throw new InvalidOperationException(T("Windows nie pozwolił usunąć blokady. Sprawdź reguły przychodzące w Zaporze Windows.", "Windows did not allow the block to be removed. Check the inbound rules in Windows Firewall."));
     }
 
-    /// <summary>To samo co wyzej, w liczbach zapory: 0 = blokada, 1 = przychodzacy, 17 = UDP, 256 = kazdy protokol.</summary>
-    internal static bool ToBlokada(int akcja, bool wlaczona, int kierunek, int protokol, string? plik, string program) =>
-        akcja == 0 && wlaczona && kierunek == 1 && (protokol is 17 or 256) && plik != null && Environment.ExpandEnvironmentVariables(plik).Equals(program, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The same as above in firewall numbers: 0 = block, 1 = inbound, 17 = UDP, 256 = any protocol.</summary>
+    internal static bool IsBlockRule(int action, bool enabled, int direction, int protocol, string? file, string program) =>
+        action == 0 && enabled && direction == 1 && (protocol is 17 or 256) && file != null && Environment.ExpandEnvironmentVariables(file).Equals(program, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Program systemowy bez okna; sciezka pelna, zeby nie wziac podrzuconego pliku z biezacego folderu.</summary>
-    public static (int Kod, string Tekst) Uruchom(string plik, params string[] argumenty)
+    /// <summary>A system program without a window; full path, so as not to pick a planted file from the current folder.</summary>
+    public static (int Code, string Text) Run(string file, params string[] arguments)
     {
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, plik), argumenty)
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, file), arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -222,12 +222,12 @@ public static unsafe partial class SystemSieci
             RedirectStandardError = true,
         };
         using Process p = Process.Start(psi)!;
-        Task<string> wynik = p.StandardOutput.ReadToEndAsync(), bledy = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(60_000) || !Task.WaitAll([wynik, bledy], 5000))
+        Task<string> result = p.StandardOutput.ReadToEndAsync(), errors = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(60_000) || !Task.WaitAll([result, errors], 5000))
         {
             try { p.Kill(); } catch (InvalidOperationException) { }
-            return (-1, T($"{plik} nie odpowiada", $"{plik} is not responding"));
+            return (-1, T($"{file} nie odpowiada", $"{file} is not responding"));
         }
-        return (p.ExitCode, (wynik.Result + bledy.Result).Trim());
+        return (p.ExitCode, (result.Result + errors.Result).Trim());
     }
 }

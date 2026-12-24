@@ -16,15 +16,15 @@ You may combine this program with the unmodified `wireguard.dll` library by Wire
 
 ## Graphics
 
-The frog and logo graphics (`app.ico`, the files in `Grafika` and `docs`) are not covered by the GPL. © Dominik Żabiński, all rights reserved. You may build the program with them and distribute unmodified copies of WG-Frog that contain them.
+The frog and logo graphics (`app.ico`, the files in `Graphics` and `docs`) are not covered by the GPL. © Dominik Żabiński, all rights reserved. You may build the program with them and distribute unmodified copies of WG-Frog that contain them.
 
 ## Included third-party components
 
 | Component | Location | License |
 |---|---|---|
-| wireguard.dll 1.1, © WireGuard LLC | `sterownik/wireguard` | [Prebuilt Binaries License](sterownik/wireguard/LICENSE.txt) |
-| TAP-Windows6 9.27.0, © OpenVPN | `sterownik/amd64`, `sterownik/arm64` | [GPL v2](sterownik/COPYRIGHT.GPL), [source code](sterownik/zrodla/tap-windows6-9.27.0.zip) ([origin](https://github.com/OpenVPN/tap-windows6/archive/refs/tags/9.27.0.zip)) |
+| wireguard.dll 1.1, © WireGuard LLC | `driver/wireguard` | [Prebuilt Binaries License](driver/wireguard/LICENSE.txt) |
+| TAP-Windows6 9.27.0, © OpenVPN | `driver/amd64`, `driver/arm64` | [GPL v2](driver/COPYRIGHT.GPL), [source code](driver/source/tap-windows6-9.27.0.zip) ([origin](https://github.com/OpenVPN/tap-windows6/archive/refs/tags/9.27.0.zip)) |
 
-The driver files are unmodified and separate from the program. The TAP-Windows6 source code is in `sterownik/zrodla`, in this repository and in every build that contains the driver. The release files also contain the .NET runtime, © .NET Foundation and Contributors, under the MIT license. Its license texts are in the `licenses` folder of the release.
+The driver files are unmodified and separate from the program. In the release files the `driver` folder is named `sterownik`. The TAP-Windows6 source code is in its `source` folder, in this repository and in every build that contains the driver. The release files also contain the .NET runtime, © .NET Foundation and Contributors, under the MIT license. Its license texts are in the `licenses` folder of the release.
 
 “WireGuard” is a registered trademark of Jason A. Donenfeld. WG-Frog is not an official WireGuard project program and is not endorsed by it.

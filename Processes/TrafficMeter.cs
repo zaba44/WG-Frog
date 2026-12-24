@@ -1,91 +1,91 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-namespace FrogVXLAN.Procesy;
+namespace FrogVXLAN.Processes;
 
-/// <summary>Predkosc i historia ruchu z ostatniej minuty, liczone z bajtow podawanych co sekunde przez proces tunelu.</summary>
-public sealed class Pomiar
+/// <summary>Speed and traffic history of the last minute, computed from the bytes reported every second by the tunnel process.</summary>
+public sealed class TrafficMeter
 {
-    public const int Ile = 60;
+    public const int Samples = 60;
 
-    private readonly Queue<(double Odbior, double Wysylanie)?> _probki = new();
-    private StanTunelu? _ostatni;
-    private long _czas;
+    private readonly Queue<(double Download, double Upload)?> _samples = new();
+    private TunnelStatus? _last;
+    private long _lastTime;
 
-    /// <summary>Przerwa w pomiarze to null, nie zero.</summary>
-    public IReadOnlyCollection<(double Odbior, double Wysylanie)?> Probki => _probki;
-    public (double Odbior, double Wysylanie) Teraz { get; private set; }
+    /// <summary>A gap in the measurement is null, not zero.</summary>
+    public IReadOnlyCollection<(double Download, double Upload)?> History => _samples;
+    public (double Download, double Upload) Now { get; private set; }
 
-    /// <summary>Kiedy ostatnio przybylo bajtow (Environment.TickCount64), 0 = wcale.</summary>
-    public long OstatniOdbior { get; private set; }
-    public long OstatnieWyslanie { get; private set; }
+    /// <summary>When the bytes last grew (Environment.TickCount64), 0 = never.</summary>
+    public long LastReceived { get; private set; }
+    public long LastSent { get; private set; }
 
-    public void Wyczysc()
+    public void Clear()
     {
-        _probki.Clear();
-        _ostatni = null;
-        Teraz = default;
-        OstatniOdbior = OstatnieWyslanie = 0;
+        _samples.Clear();
+        _last = null;
+        Now = default;
+        LastReceived = LastSent = 0;
     }
 
-    public void Dodaj(StanTunelu? s, long teraz)
+    public void Add(TunnelStatus? s, long now)
     {
-        if (s == null || ReferenceEquals(s, _ostatni))
+        if (s == null || ReferenceEquals(s, _last))
         {
-            // Dwa zegary co sekunde potrafia sie minac, wiec brak nowego meldunku to przerwa dopiero po chwili.
-            if (_ostatni == null || teraz - _czas < 2500) return;
-            Teraz = default;
-            Wstaw(null);
+            // Two one-second clocks can miss each other, so a missing report becomes a gap only after a while.
+            if (_last == null || now - _lastTime < 2500) return;
+            Now = default;
+            Push(null);
             return;
         }
-        if (_ostatni is { } p && s.Odebrane >= p.Odebrane && s.Wyslane >= p.Wyslane)
+        if (_last is { } p && s.Received >= p.Received && s.Sent >= p.Sent)
         {
-            double t = Math.Max(0.2, (teraz - _czas) / 1000.0);
-            if (s.Odebrane > p.Odebrane) OstatniOdbior = teraz;
-            if (s.Wyslane > p.Wyslane) OstatnieWyslanie = teraz;
-            Teraz = ((s.Odebrane - p.Odebrane) / t, (s.Wyslane - p.Wyslane) / t);
-            Wstaw(Teraz);
+            double t = Math.Max(0.2, (now - _lastTime) / 1000.0);
+            if (s.Received > p.Received) LastReceived = now;
+            if (s.Sent > p.Sent) LastSent = now;
+            Now = ((s.Received - p.Received) / t, (s.Sent - p.Sent) / t);
+            Push(Now);
         }
         else
         {
-            if (s.Odebrane > 0) OstatniOdbior = teraz;
-            if (s.Wyslane > 0) OstatnieWyslanie = teraz;
+            if (s.Received > 0) LastReceived = now;
+            if (s.Sent > 0) LastSent = now;
         }
-        (_ostatni, _czas) = (s, teraz);
+        (_last, _lastTime) = (s, now);
     }
 
-    private void Wstaw((double, double)? p)
+    private void Push((double, double)? p)
     {
-        _probki.Enqueue(p);
-        while (_probki.Count > Ile) _probki.Dequeue();
+        _samples.Enqueue(p);
+        while (_samples.Count > Samples) _samples.Dequeue();
     }
 }
 
-/// <summary>To, co widzi uzytkownik. NieOdpowiada dotyczy serwera, Zawieszony naszego procesu tunelu.</summary>
-public enum Widok { Rozlaczony, Laczy, Polaczony, Bezczynny, NieOdpowiada, Zawieszony, Rozlacza, Blad, SamVxlan }
+/// <summary>What the user sees. NotResponding is about the server, Hung about our tunnel process.</summary>
+public enum TunnelView { Disconnected, Connecting, Connected, Idle, NotResponding, Hung, Disconnecting, Error, VxlanOnly }
 
-public static class Ocena
+public static class TunnelAssessment
 {
-    /// <summary>WireGuard uzgadnia klucze co 2 minuty, dopoki cos plynie. Po 3 minutach uzgodnienie juz niczego nie potwierdza.</summary>
-    public const int WazneUzgodnienie = 180;
+    /// <summary>WireGuard renews the handshake every 2 minutes while there is traffic. After 3 minutes a handshake no longer proves anything.</summary>
+    public const int HandshakeValidSeconds = 180;
 
-    /// <summary>Tyle czekamy na pierwsza odpowiedz, zanim powiemy, ze jej nie ma.</summary>
-    private const int CzasNaOdpowiedz = 15;
+    /// <summary>How long we wait for the first reply before saying there is none.</summary>
+    private const int ReplyTimeout = 15;
 
-    /// <param name="ponownie">Proces tunelu padl i jest uruchamiany od nowa.</param>
-    /// <param name="uzgodnienie">Sekundy od ostatniego uzgodnienia, null = jeszcze nie bylo.</param>
-    /// <param name="odWyslania">Sekundy, odkad ostatnio cos wyslano, null = nic.</param>
-    /// <param name="milczy">Ktorys serwer nie odpowiada na to, co wysylamy (Czujnosc).</param>
-    public static Widok Stan(Faza f, bool ponownie, bool maWireGuard, long? uzgodnienie, long sekundyOdStartu, long? odWyslania, bool milczy) => f switch
+    /// <param name="reconnecting">The tunnel process died and is being started again.</param>
+    /// <param name="handshake">Seconds since the last handshake, null = none yet.</param>
+    /// <param name="sinceSent">Seconds since something was last sent, null = nothing.</param>
+    /// <param name="silent">One of the servers does not reply to what we send (PeerLiveness).</param>
+    public static TunnelView Assess(TunnelPhase f, bool reconnecting, bool hasWireGuard, long? handshake, long secondsSinceStart, long? sinceSent, bool silent) => f switch
     {
-        Faza.Laczenie => ponownie ? Widok.Zawieszony : Widok.Laczy,
-        Faza.NieOdpowiada => Widok.Zawieszony,
-        Faza.Rozlaczanie => Widok.Rozlacza,
-        Faza.Blad => Widok.Blad,
-        Faza.Polaczony when !maWireGuard => Widok.SamVxlan,
-        Faza.Polaczony when milczy => Widok.NieOdpowiada,
-        Faza.Polaczony when uzgodnienie < WazneUzgodnienie => Widok.Polaczony,
-        Faza.Polaczony when uzgodnienie == null && sekundyOdStartu < CzasNaOdpowiedz => Widok.Laczy,
-        Faza.Polaczony when uzgodnienie == null => odWyslania == null ? Widok.Bezczynny : Widok.NieOdpowiada,
-        Faza.Polaczony => Widok.Bezczynny,   // nic nie wysylamy, wiec nie wiadomo, czy serwer odpowiada
-        _ => Widok.Rozlaczony,
+        TunnelPhase.Connecting => reconnecting ? TunnelView.Hung : TunnelView.Connecting,
+        TunnelPhase.NotResponding => TunnelView.Hung,
+        TunnelPhase.Disconnecting => TunnelView.Disconnecting,
+        TunnelPhase.Error => TunnelView.Error,
+        TunnelPhase.Connected when !hasWireGuard => TunnelView.VxlanOnly,
+        TunnelPhase.Connected when silent => TunnelView.NotResponding,
+        TunnelPhase.Connected when handshake < HandshakeValidSeconds => TunnelView.Connected,
+        TunnelPhase.Connected when handshake == null && secondsSinceStart < ReplyTimeout => TunnelView.Connecting,
+        TunnelPhase.Connected when handshake == null => sinceSent == null ? TunnelView.Idle : TunnelView.NotResponding,
+        TunnelPhase.Connected => TunnelView.Idle,   // we are not sending anything, so it is unknown whether the server responds
+        _ => TunnelView.Disconnected,
     };
 }

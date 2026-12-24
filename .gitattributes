@@ -1,5 +1,5 @@
 * text=auto
 *.bat text eol=crlf
-sterownik/** -text
+driver/** -text
 *.png binary
 *.ico binary

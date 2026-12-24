@@ -1,85 +1,85 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Zabezpieczenia;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Security;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Druga zakladka ustawien. Domyslnie nic nie jest wlaczone i program niczego nie narzuca.</summary>
-internal sealed class StronaZabezpieczen : Strona
+/// <summary>The second settings tab. Nothing is on by default, and the program imposes nothing.</summary>
+internal sealed class SecurityPage : Page
 {
-    internal interface IZabezpieczenia
+    internal interface ISecurityHost
     {
-        Sejf? Sejf { get; }
-        void PokazOgolne();
-        void PokazSieci();
-        void Wroc();
-        void UstawHaslo();
-        void UstawPin();
-        void UsunPin();
-        void WylaczZabezpieczenia();
-        void ZmienionoZasady();
-        void WymagajHaslaPoStarcie(bool tak);
-        void Eksportuj();
+        Vault? Vault { get; }
+        void ShowGeneral();
+        void ShowNetworks();
+        void GoBack();
+        void SetPassword();
+        void SetPin();
+        void RemovePin();
+        void TurnOffSecurity();
+        void RulesChanged();
+        void RequirePasswordAtStart(bool yes);
+        void Export();
     }
 
-    private readonly IZabezpieczenia _okno;
+    private readonly ISecurityHost _window;
 
-    public StronaZabezpieczen(IZabezpieczenia okno)
+    public SecurityPage(ISecurityHost window)
     {
-        _okno = okno;
-        Control zakladki = StronaUstawien.Zakladki(2, okno.PokazOgolne, okno.PokazSieci, () => { });
-        static Napis O(string t) => new(t, 13, 0, Opis);
-        if (okno.Sejf is not { } s)
+        _window = window;
+        Control tabs = SettingsPage.Tabs(2, window.ShowGeneral, window.ShowNetworks, () => { });
+        static TextLabel O(string t) => new(t, 13, 0, Muted);
+        if (window.Vault is not { } s)
         {
-            Arkusz(T("Ustawienia", "Settings"), okno.Wroc, zakladki,
-                new Napis(T("Jak jest teraz", "How it works now"), 15, 2),
+            BuildSheet(T("Ustawienia", "Settings"), window.GoBack, tabs,
+                new TextLabel(T("Jak jest teraz", "How it works now"), 15, 2),
                 O(T("Klucze tuneli są zaszyfrowane dla Twojego konta Windows. Program o nic nie pyta, a sam skopiowany plik nikomu ich nie odsłoni. ", "Tunnel keys are encrypted for your Windows account. The program does not ask for anything, and a copied file alone does not reveal them. ") +
                   T("Ty też ich jednak nie odczytasz na innym komputerze ani po ponownej instalacji Windows.", "But you cannot read them on another computer or after reinstalling Windows either.")),
-                new Napis(T("Hasło główne", "Master password"), 15, 2),
+                new TextLabel(T("Hasło główne", "Master password"), 15, 2),
                 O(T("Dzięki niemu po awarii wystarczy skopiować folder programu na inny komputer i podać hasło. Na tym komputerze nic się nie zmieni, dopóki nie zaznaczysz, co ma być chronione. ", "With it, if the computer fails, just copy the program folder to another one and enter the password. Nothing changes on this computer until you choose what to protect. ") +
                   T("Hasła nie da się odzyskać.", "The password cannot be recovered.")),
-                new Rzad(new Przycisk(T("Ustaw hasło główne…", "Set master password…"), okno.UstawHaslo, Rodzaj.Glowny)),
-                new Napis(T("Kopia bez hasła głównego", "Backup without a master password"), 15, 2), O(T("Na wypadek awarii możesz też zapisać tunele do pliku.", "You can also save the tunnels to a file in case something fails.")),
-                new Rzad(new Przycisk(T("Eksport…", "Export…"), okno.Eksportuj)));
+                new RowLayout(new ActionButton(T("Ustaw hasło główne…", "Set master password…"), window.SetPassword, ButtonKind.Primary)),
+                new TextLabel(T("Kopia bez hasła głównego", "Backup without a master password"), 15, 2), O(T("Na wypadek awarii możesz też zapisać tunele do pliku.", "You can also save the tunnels to a file in case something fails.")),
+                new RowLayout(new ActionButton(T("Eksport…", "Export…"), window.Export)));
             return;
         }
 
-        Zasady z = s.Zasady;
-        PoleWyboru P(string t, bool jest, Action<bool> ustaw)
+        SecurityRules z = s.Rules;
+        CheckOption P(string t, bool exists, Action<bool> apply)
         {
-            var p = new PoleWyboru(t, jest);
-            p.CheckedChanged += (_, _) => { ustaw(p.Checked); okno.ZmienionoZasady(); };
+            var p = new CheckOption(t, exists);
+            p.CheckedChanged += (_, _) => { apply(p.Checked); window.RulesChanged(); };
             return p;
         }
-        PoleWyboru C(string t, Czynnosc c) => P(t, z.Chroni(c), x => z.Chronione[(int)c] = x);
-        Opcja M(string t, int minuty)
+        CheckOption C(string t, ProtectedAction c) => P(t, z.Protects(c), x => z.Protected[(int)c] = x);
+        OptionButton M(string t, int minutes)
         {
-            var o = new Opcja(t, z.BlokujPoMinutach == minuty);
-            o.CheckedChanged += (_, _) => { if (!o.Checked) return; z.BlokujPoMinutach = minuty; okno.ZmienionoZasady(); };
+            var o = new OptionButton(t, z.LockAfterMinutes == minutes);
+            o.CheckedChanged += (_, _) => { if (!o.Checked) return; z.LockAfterMinutes = minutes; window.RulesChanged(); };
             return o;
         }
-        var poStarcie = new PoleWyboru(T("Pytaj o hasło główne po każdym uruchomieniu programu", "Ask for the master password every time the program starts"), s.HasloPoStarcie);
-        poStarcie.CheckedChanged += (_, _) => okno.WymagajHaslaPoStarcie(poStarcie.Checked);
+        var atStart = new CheckOption(T("Pytaj o hasło główne po każdym uruchomieniu programu", "Ask for the master password every time the program starts"), s.AsksPasswordAtStart);
+        atStart.CheckedChanged += (_, _) => window.RequirePasswordAtStart(atStart.Checked);
 
-        var pin = new Przycisk(z.MaPin ? T("Zmień PIN…", "Change PIN…") : T("Ustaw PIN…", "Set PIN…"), okno.UstawPin, z.MaPin ? Rodzaj.Zwykly : Rodzaj.Glowny);
-        var wylacz = new Przycisk(T("Wyłącz zabezpieczenia…", "Turn off security…"), okno.WylaczZabezpieczenia);
-        var haslo = new Przycisk(T("Zmień hasło…", "Change password…"), okno.UstawHaslo);
-        Arkusz(T("Ustawienia", "Settings"), okno.Wroc, zakladki,
-            new Napis(T("Hasło główne i PIN", "Master password and PIN"), 15, 2),
+        var pin = new ActionButton(z.HasPin ? T("Zmień PIN…", "Change PIN…") : T("Ustaw PIN…", "Set PIN…"), window.SetPin, z.HasPin ? ButtonKind.Normal : ButtonKind.Primary);
+        var turnOff = new ActionButton(T("Wyłącz zabezpieczenia…", "Turn off security…"), window.TurnOffSecurity);
+        var password = new ActionButton(T("Zmień hasło…", "Change password…"), window.SetPassword);
+        BuildSheet(T("Ustawienia", "Settings"), window.GoBack, tabs,
+            new TextLabel(T("Hasło główne i PIN", "Master password and PIN"), 15, 2),
             O(T("Hasło główne otwiera tunele na innym komputerze i pozwala zmieniać te ustawienia. PIN to skrót na co dzień. Po 5 błędnych próbach działa już tylko hasło.", "The master password opens the tunnels on another computer and lets you change these settings. The PIN is a shortcut for everyday use. After 5 wrong attempts only the password works.")),
-            z.MaPin ? new Rzad(haslo, pin, new Przycisk(T("Usuń PIN", "Remove PIN"), okno.UsunPin), new Rozpychacz(), wylacz) : new Rzad(haslo, pin, new Rozpychacz(), wylacz),
-            new Napis(z.MaPin ? T("Pytaj o PIN przed", "Ask for the PIN before") : T("Pytaj o hasło główne przed", "Ask for the master password before"), 15, 2),
-            new Stos(C(T("otwarciem okna i listy przy zegarze", "opening the window and the tray list"), Czynnosc.Okno), C(T("pokazaniem, kopiowaniem i eksportem kluczy", "showing, copying and exporting keys"), Czynnosc.Klucze), C(T("dodaniem, zmianą i usunięciem tunelu", "adding, editing and deleting a tunnel"), Czynnosc.Zmiany),
-                C(T("połączeniem tunelu", "connecting a tunnel"), Czynnosc.Laczenie), C(T("rozłączeniem tunelu i zamknięciem programu", "disconnecting a tunnel and quitting the program"), Czynnosc.Rozlaczanie)) { Odstep = 8 },
+            z.HasPin ? new RowLayout(password, pin, new ActionButton(T("Usuń PIN", "Remove PIN"), window.RemovePin), new Spacer(), turnOff) : new RowLayout(password, pin, new Spacer(), turnOff),
+            new TextLabel(z.HasPin ? T("Pytaj o PIN przed", "Ask for the PIN before") : T("Pytaj o hasło główne przed", "Ask for the master password before"), 15, 2),
+            new StackLayout(C(T("otwarciem okna i listy przy zegarze", "opening the window and the tray list"), ProtectedAction.Window), C(T("pokazaniem, kopiowaniem i eksportem kluczy", "showing, copying and exporting keys"), ProtectedAction.Keys), C(T("dodaniem, zmianą i usunięciem tunelu", "adding, editing and deleting a tunnel"), ProtectedAction.Changes),
+                C(T("połączeniem tunelu", "connecting a tunnel"), ProtectedAction.Connecting), C(T("rozłączeniem tunelu i zamknięciem programu", "disconnecting a tunnel and quitting the program"), ProtectedAction.Disconnecting)) { Gap = 8 },
             O(T("Po odblokowaniu program nie pyta ponownie aż do następnej blokady. Inną zasadę dla pojedynczego tunelu ustawisz w „Zmień”. Tunele z „Łącz przy starcie” łączą się po starcie bez pytania.", "Once unlocked, the program does not ask again until the next lock. You can set a different rule for a single tunnel under “Edit”. Tunnels with “Connect at startup” connect at startup without asking.")),
-            new Napis(T("Blokuj ponownie po", "Lock again after"), 15, 2),
-            new Rzad(M("1 min", 1), M("5 min", 5), M("15 min", 15), M("60 min", 60), M(T("nigdy", "never"), 0)) { Odstep = 18 },
+            new TextLabel(T("Blokuj ponownie po", "Lock again after"), 15, 2),
+            new RowLayout(M("1 min", 1), M("5 min", 5), M("15 min", 15), M("60 min", 60), M(T("nigdy", "never"), 0)) { Gap = 18 },
             O(T("Liczy się czas bez klawiatury i myszy w oknie WG-Frog. Połączone tunele działają dalej.", "This counts time without keyboard or mouse in the WG-Frog window. Connected tunnels keep working.")),
-            new Stos(P(T("schowaniu okna do ikony przy zegarze", "hiding the window to the tray"), z.BlokujPoSchowaniu, x => z.BlokujPoSchowaniu = x), P(T("zablokowaniu albo uśpieniu Windows", "locking Windows or going to sleep"), z.BlokujZWindows, x => z.BlokujZWindows = x)) { Odstep = 8 },
-            new Napis(T("Szyfrowanie samym hasłem", "Encryption with the password only"), 15, 2), poStarcie,
+            new StackLayout(P(T("schowaniu okna do ikony przy zegarze", "hiding the window to the tray"), z.LockWhenHidden, x => z.LockWhenHidden = x), P(T("zablokowaniu albo uśpieniu Windows", "locking Windows or going to sleep"), z.LockWithWindows, x => z.LockWithWindows = x)) { Gap = 8 },
+            new TextLabel(T("Szyfrowanie samym hasłem", "Encryption with the password only"), 15, 2), atStart,
             O(T("Samo konto Windows nie wystarczy wtedy do odczytania kluczy. Tunele z „Łącz przy starcie” zaczekają, aż podasz hasło. Przy BitLockerze i dobrym haśle do Windows zwykle nie jest to potrzebne.", "Your Windows account alone will then not be enough to read the keys. Tunnels with “Connect at startup” wait until you enter the password. With BitLocker and a good Windows password this is usually not needed.")));
     }
 
-    public override Strona Odtworz() => new StronaZabezpieczen(_okno);
+    public override Page Recreate() => new SecurityPage(_window);
 }

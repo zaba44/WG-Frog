@@ -4,7 +4,7 @@ title Build - WG-Frog
 cd /d "%~dp0"
 
 where dotnet >nul 2>nul
-if errorlevel 1 goto brak_dotnet
+if errorlevel 1 goto no_dotnet
 
 :menu
 cls
@@ -12,121 +12,121 @@ echo ========================================
 echo    BUILD - WG-Frog
 echo ========================================
 echo.
-echo    [1] Wersja lite - mala, wymaga .NET
-echo    [2] Samodzielna x64
-echo    [3] Samodzielna x86
-echo    [4] Samodzielna arm64
-echo    [5] Wszystkie samodzielne
-echo    [6] Wszystko
-echo    [7] Testy
-echo    [0] Wyjscie
+echo    [1] Lite, needs .NET         / Lite, wymaga .NET
+echo    [2] Standalone x64           / Samodzielna x64
+echo    [3] Standalone x86           / Samodzielna x86
+echo    [4] Standalone arm64         / Samodzielna arm64
+echo    [5] All standalone           / Wszystkie samodzielne
+echo    [6] Everything               / Wszystko
+echo    [7] Tests                    / Testy
+echo    [0] Exit                     / Wyjscie
 echo.
-set "wybor="
-set /p wybor=Wybierz opcje:
-if "%wybor%"=="1" goto lite
-if "%wybor%"=="2" goto b_x64
-if "%wybor%"=="3" goto b_x86
-if "%wybor%"=="4" goto b_arm64
-if "%wybor%"=="5" goto wszystkie
-if "%wybor%"=="6" goto calosc
-if "%wybor%"=="7" goto testy
-if "%wybor%"=="0" goto koniec
+set "choice="
+set /p "choice=Choose / Wybierz: "
+if "%choice%"=="1" goto lite
+if "%choice%"=="2" goto b_x64
+if "%choice%"=="3" goto b_x86
+if "%choice%"=="4" goto b_arm64
+if "%choice%"=="5" goto all_standalone
+if "%choice%"=="6" goto everything
+if "%choice%"=="7" goto tests
+if "%choice%"=="0" goto end
 goto menu
 
 :lite
-call :czysc
+call :clean
 echo.
-echo [*] Buduje wersje lite...
+echo [*] Building the lite version...
 dotnet publish FrogVXLAN.csproj -c Release --self-contained false -o output\lite
-if errorlevel 1 goto blad
-goto gotowe
+if errorlevel 1 goto failed
+goto done
 
 :b_x64
-call :czysc
-call :buduj win-x64 x64
-if errorlevel 1 goto blad
-goto gotowe
+call :clean
+call :build win-x64 x64
+if errorlevel 1 goto failed
+goto done
 
 :b_x86
-call :czysc
-call :buduj win-x86 x86
-if errorlevel 1 goto blad
-goto gotowe
+call :clean
+call :build win-x86 x86
+if errorlevel 1 goto failed
+goto done
 
 :b_arm64
-call :czysc
-call :buduj win-arm64 arm64
-if errorlevel 1 goto blad
-goto gotowe
+call :clean
+call :build win-arm64 arm64
+if errorlevel 1 goto failed
+goto done
 
-:wszystkie
-call :czysc
-call :buduj win-x64 x64
-if errorlevel 1 goto blad
-call :buduj win-x86 x86
-if errorlevel 1 goto blad
-call :buduj win-arm64 arm64
-if errorlevel 1 goto blad
-goto gotowe
+:all_standalone
+call :clean
+call :build win-x64 x64
+if errorlevel 1 goto failed
+call :build win-x86 x86
+if errorlevel 1 goto failed
+call :build win-arm64 arm64
+if errorlevel 1 goto failed
+goto done
 
-:calosc
-call :czysc
+:everything
+call :clean
 echo.
-echo [*] Buduje wersje lite...
+echo [*] Building the lite version...
 dotnet publish FrogVXLAN.csproj -c Release --self-contained false -o output\lite
-if errorlevel 1 goto blad
-call :buduj win-x64 x64
-if errorlevel 1 goto blad
-call :buduj win-x86 x86
-if errorlevel 1 goto blad
-call :buduj win-arm64 arm64
-if errorlevel 1 goto blad
-goto gotowe
+if errorlevel 1 goto failed
+call :build win-x64 x64
+if errorlevel 1 goto failed
+call :build win-x86 x86
+if errorlevel 1 goto failed
+call :build win-arm64 arm64
+if errorlevel 1 goto failed
+goto done
 
-:testy
-call :czysc
+:tests
+call :clean
 echo.
-echo [*] Uruchamiam testy...
-dotnet test Testy\FrogVXLAN.Testy.csproj
-if errorlevel 1 goto blad
-goto gotowe
+echo [*] Running the tests...
+dotnet test Tests\FrogVXLAN.Tests.csproj
+if errorlevel 1 goto failed
+goto done
 
-:gotowe
-call :czysc
+:done
+call :clean
 echo.
-echo [OK] Gotowe. Programy sa w folderze output
+echo [OK] Done, see the output folder / Gotowe, programy sa w folderze output
 echo.
 pause
 goto menu
 
-:blad
-call :czysc
+:failed
+call :clean
 echo.
-echo [BLAD] Nie powiodlo sie. Przewin w gore po szczegoly.
+echo [ERROR] Failed, scroll up for details / Nie powiodlo sie, szczegoly sa wyzej
 echo.
 pause
 goto menu
 
-:brak_dotnet
+:no_dotnet
 echo.
-echo [BLAD] Nie znaleziono .NET SDK.
-echo Pobierz go ze strony https://dotnet.microsoft.com/download
+echo [ERROR] .NET SDK not found / Nie znaleziono .NET SDK
+echo Download it from https://dotnet.microsoft.com/download
 echo.
 pause
-goto koniec
+goto end
 
-:buduj
+:build
 echo.
-echo [*] Buduje wersje samodzielna %~2...
+echo [*] Building the standalone version %~2...
 dotnet publish FrogVXLAN.csproj -c Release -r %~1 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o output\standalone\%~2
 if errorlevel 1 exit /b 1
 exit /b 0
 
-:czysc
+:clean
 if exist bin rmdir /s /q bin
 if exist obj rmdir /s /q obj
-if exist Testy\bin rmdir /s /q Testy\bin
-if exist Testy\obj rmdir /s /q Testy\obj
+if exist Tests\bin rmdir /s /q Tests\bin
+if exist Tests\obj rmdir /s /q Tests\obj
 exit /b 0
 
-:koniec
+:end

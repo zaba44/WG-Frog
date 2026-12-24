@@ -5,39 +5,39 @@ using System.Net.Sockets;
 
 namespace FrogVXLAN;
 
-/// <summary>Rachunki na sieciach IP, wspolne dla IPv4 i IPv6.</summary>
-public static class Sieci
+/// <summary>IP network arithmetic shared by IPv4 and IPv6.</summary>
+public static class IpNetworks
 {
-    public static int Pelny(IPAddress a) => a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+    public static int PrefixLength(IPAddress a) => a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
 
-    public static IPNetwork Host(IPAddress a) => new(a, Pelny(a));
+    public static IPNetwork Host(IPAddress a) => new(a, PrefixLength(a));
 
-    /// <summary>Siec z dowolnego adresu: bity hosta sa zerowane.</summary>
-    public static IPNetwork Utworz(IPAddress a, int prefiks)
+    /// <summary>A network from any address: the host bits are cleared.</summary>
+    public static IPNetwork Create(IPAddress a, int prefix)
     {
         byte[] b = a.GetAddressBytes();
         for (int i = 0; i < b.Length; i++)
         {
-            int zostaje = Math.Clamp(prefiks - i * 8, 0, 8);
-            b[i] &= (byte)(0xFF00 >> zostaje);
+            int remaining = Math.Clamp(prefix - i * 8, 0, 8);
+            b[i] &= (byte)(0xFF00 >> remaining);
         }
-        return new IPNetwork(new IPAddress(b), prefiks);
+        return new IPNetwork(new IPAddress(b), prefix);
     }
 
-    public static bool Zawiera(this IPNetwork duza, IPNetwork mala) =>
-        duza.BaseAddress.AddressFamily == mala.BaseAddress.AddressFamily && duza.PrefixLength <= mala.PrefixLength && duza.Contains(mala.BaseAddress);
+    public static bool ContainsNetwork(this IPNetwork larger, IPNetwork smaller) =>
+        larger.BaseAddress.AddressFamily == smaller.BaseAddress.AddressFamily && larger.PrefixLength <= smaller.PrefixLength && larger.Contains(smaller.BaseAddress);
 
-    public static bool Nachodzi(IPNetwork a, IPNetwork b) => a.Zawiera(b) || b.Zawiera(a);
+    public static bool Overlap(IPNetwork a, IPNetwork b) => a.ContainsNetwork(b) || b.ContainsNetwork(a);
 
-    /// <summary>0.0.0.0/0 albo jego polowki, ktorymi czesto zastepuje sie trase domyslna.</summary>
-    public static bool Domyslna(IPNetwork s) => s.PrefixLength <= 1;
+    /// <summary>0.0.0.0/0 or its halves, which are often used in place of the default route.</summary>
+    public static bool IsDefault(IPNetwork s) => s.PrefixLength <= 1;
 
-    public static bool PojedynczyHost(IPNetwork s) => s.PrefixLength == Pelny(s.BaseAddress);
+    public static bool IsSingleHost(IPNetwork s) => s.PrefixLength == PrefixLength(s.BaseAddress);
 
-    /// <summary>Pierwszy adres hosta, zwykle router.</summary>
-    public static IPAddress Pierwszy(IPNetwork s)
+    /// <summary>The first host address, usually the router.</summary>
+    public static IPAddress FirstHost(IPNetwork s)
     {
-        if (PojedynczyHost(s)) return s.BaseAddress;
+        if (IsSingleHost(s)) return s.BaseAddress;
         byte[] b = s.BaseAddress.GetAddressBytes();
         b[^1]++;
         return new IPAddress(b);

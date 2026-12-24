@@ -1,138 +1,138 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Net.NetworkInformation;
-using FrogVXLAN.Okna;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Views;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Security;
 
 namespace FrogVXLAN;
 
-/// <summary>Zaufane sieci: w nich wybrane tunele sa rozlaczone, poza nimi lacza sie same. Tuneli uslugi pilnuje sama usluga.</summary>
-partial class GlowneOkno : StronaSieci.ISieci
+/// <summary>Trusted networks: selected tunnels are disconnected in them and connect on their own elsewhere. The service looks after its own tunnels.</summary>
+partial class MainWindow : NetworksPage.INetworksHost
 {
-    private readonly CzujkaSieci _czujka = new();
-    private bool _stosujeReguly;
-    private int _wersjaSieci;
+    private readonly NetworkSensor _sensor = new();
+    private bool _applyingRules;
+    private int _networksVersion;
 
-    /// <summary>Tunele z innego komputera: w tym uruchomieniu nic nie laczy sie samo.</summary>
-    private bool _bezReguly;
+    /// <summary>Tunnels from another computer: nothing connects on its own during this run.</summary>
+    private bool _noRule;
 
-    private void SiecSieZmienila(object? nadawca, EventArgs e) => _czujka.Zmiana();
+    private void OnNetworkChanged(object? sender, EventArgs e) => _sensor.NotifyChange();
 
-    /// <summary>Co sekunde z zegara okna.</summary>
-    private void PilnujSieci()
+    /// <summary>Every second, from the window timer.</summary>
+    private void WatchNetworks()
     {
-        bool ekran = _strona is StronaSieci;
-        if (!ekran && !_tunele.Any(t => t.Profil.PilnujeSieci)) return;
-        _czujka.Tyknij(ekran || _magazyn.ZaufaneSieci.Any(s => s.PoWifi));
-        _ = StosujReguly();
+        bool screen = _page is NetworksPage;
+        if (!screen && !_tunnels.Any(t => t.Profile.FollowsNetworks)) return;
+        _sensor.Tick(screen || _store.TrustedNetworks.Any(s => s.ByWifi));
+        _ = ApplyRules();
     }
 
-    private async Task StosujReguly()
+    private async Task ApplyRules()
     {
-        if (_stosujeReguly || Sejf is { Otwarty: false }) return;
-        _stosujeReguly = true;
+        if (_applyingRules || Vault is { IsOpen: false }) return;
+        _applyingRules = true;
         try
         {
-            bool nowaSiec = _wersjaSieci != _czujka.Wersja;
-            _wersjaSieci = _czujka.Wersja;
-            var polacz = new List<TunelProces>();
-            foreach (TunelProces t in _tunele.ToArray())
+            bool newNetwork = _networksVersion != _sensor.Version;
+            _networksVersion = _sensor.Version;
+            var connect = new List<TunnelProcess>();
+            foreach (TunnelProcess t in _tunnels.ToArray())
             {
-                t.ZaufanaTeraz = "";
-                if (!t.Profil.PilnujeSieci) continue;
-                var (zaufana, nazwa) = _czujka.Sprawdz(_magazyn.SieciDla(t.Profil));
-                if (zaufana == true) t.ZaufanaTeraz = nazwa;
-                if (t.Usluga != null) continue;
-                bool zmiana = t.Regula.Ocen(zaufana);
-                if (t.Regula.Reczna || zaufana == null) continue;
-                if (zaufana == true)
+                t.TrustedNow = "";
+                if (!t.Profile.FollowsNetworks) continue;
+                var (trusted, name) = _sensor.Check(_store.NetworksFor(t.Profile));
+                if (trusted == true) t.TrustedNow = name;
+                if (t.Service != null) continue;
+                bool changed = t.Rule.Update(trusted);
+                if (t.Rule.IsManual || trusted == null) continue;
+                if (trusted == true)
                 {
-                    _ponawiane.Remove(t);
-                    if (t.Faza is Faza.Rozlaczony or Faza.Rozlaczanie) continue;
-                    Dziennik(T($"[{t.Profil.Nazwa}] Jesteśmy w zaufanej sieci „{nazwa}”. Rozłączam.", $"[{t.Profil.Nazwa}] This is the trusted network “{nazwa}”. Disconnecting."));
-                    _ = RozlaczSamoczynnie(t);
+                    _retried.Remove(t);
+                    if (t.Phase is TunnelPhase.Disconnected or TunnelPhase.Disconnecting) continue;
+                    Log(T($"[{t.Profile.Name}] Jesteśmy w zaufanej sieci „{name}”. Rozłączam.", $"[{t.Profile.Name}] This is the trusted network “{name}”. Disconnecting."));
+                    _ = DisconnectAutomatically(t);
                 }
-                else if ((zmiana || nowaSiec) && !t.Aktywny && !_bezReguly) polacz.Add(t);   // nowa siec to tez nowa szansa po kolizji z poprzednia
+                else if ((changed || newNetwork) && !t.IsActive && !_noRule) connect.Add(t);   // a new network is also a new chance after a collision with the previous one
             }
-            if (polacz.Count > 0) await PolaczSamoczynnie([.. polacz]);
+            if (connect.Count > 0) await ConnectAutomatically([.. connect]);
         }
-        finally { _stosujeReguly = false; }
+        finally { _applyingRules = false; }
     }
 
-    /// <summary>Tuz przed samoczynnym polaczeniem: od decyzji moglo minac kilka sekund, a komputer zdazyl zmienic siec.</summary>
-    private bool SiecPozwala(TunelProces t) => !t.Profil.PilnujeSieci || t.Usluga != null || t.Regula.Reczna || _czujka.Sprawdz(_magazyn.SieciDla(t.Profil)).Zaufana == false;
+    /// <summary>Right before an automatic connection: a few seconds may have passed since the decision and the computer may have changed networks.</summary>
+    private bool NetworkAllows(TunnelProcess t) => !t.Profile.FollowsNetworks || t.Service != null || t.Rule.IsManual || _sensor.Check(_store.NetworksFor(t.Profile)).Trusted == false;
 
-    private async Task RozlaczSamoczynnie(TunelProces t)
+    private async Task DisconnectAutomatically(TunnelProcess t)
     {
-        Task praca = t.Rozlacz(false);
-        Odswiez();
-        await praca;
-        Odswiez();
+        Task work = t.Disconnect(false);
+        RefreshState();
+        await work;
+        RefreshState();
     }
 
-    // Ekrany zaufanych sieci
+    // Trusted network pages
 
-    IReadOnlyList<ZaufanaSiec> StronaSieci.ISieci.Zaufane => _magazyn.ZaufaneSieci;
-    IReadOnlyList<Miejsce>? StronaSieci.ISieci.Teraz => _czujka.Miejsca;
-    string StronaSieci.ISieci.Tunele(ZaufanaSiec s) => string.Join(", ", _tunele.Where(t => t.Profil.NieWSieciach.Contains(s.Id)).Select(t => t.Profil.Nazwa));
-    void StronaSieci.ISieci.PokazOgolne() => PokazUstawienia();
-    void StronaSieci.ISieci.PokazZabezpieczenia() => PokazZabezpieczenia();
-    void StronaSieci.ISieci.Wroc() => PokazGlowna();
+    IReadOnlyList<TrustedNetwork> NetworksPage.INetworksHost.Trusted => _store.TrustedNetworks;
+    IReadOnlyList<NetworkPlace>? NetworksPage.INetworksHost.CurrentPlaces => _sensor.Places;
+    string NetworksPage.INetworksHost.TunnelsUsing(TrustedNetwork s) => string.Join(", ", _tunnels.Where(t => t.Profile.NotInNetworks.Contains(s.Id)).Select(t => t.Profile.Name));
+    void NetworksPage.INetworksHost.ShowGeneral() => ShowSettings();
+    void NetworksPage.INetworksHost.ShowSecurity() => ShowSecurity();
+    void NetworksPage.INetworksHost.GoBack() => ShowHome();
 
-    ZaufanaSiec? StronaSieci.ISieci.Zapamietaj(Miejsce m, string nazwa, bool poWifi)
+    TrustedNetwork? NetworksPage.INetworksHost.Remember(NetworkPlace m, string name, bool byWifi)
     {
-        if (!WolnoZmieniac()) return null;
-        var s = new ZaufanaSiec { Nazwa = nazwa, Mac = m.Mac, Brama = m.Brama, Wifi = m.Wifi, PoWifi = poWifi && m.Wifi.Length > 0 };
-        _magazyn.ZaufaneSieci.Add(s);
-        Zapisz();
-        Dziennik(T($"Zapamiętano sieć „{nazwa}”. {s.Opis}.", $"Network “{nazwa}” saved. {s.Opis}."));
+        if (!AllowChanges()) return null;
+        var s = new TrustedNetwork { Name = name, Mac = m.Mac, Gateway = m.Gateway, Wifi = m.Wifi, ByWifi = byWifi && m.Wifi.Length > 0 };
+        _store.TrustedNetworks.Add(s);
+        Save();
+        Log(T($"Zapamiętano sieć „{name}”. {s.Description}.", $"Network “{name}” saved. {s.Description}."));
         return s;
     }
 
-    bool StronaSieci.ISieci.Zapomnij(ZaufanaSiec s)
+    bool NetworksPage.INetworksHost.Forget(TrustedNetwork s)
     {
-        TunelProces[] dotyczy = [.. _tunele.Where(t => t.Profil.NieWSieciach.Contains(s.Id))];
-        if (!WolnoZmieniac() || dotyczy.Length > 0 && !WolnoAutostart([.. dotyczy.Select(t => t.Profil.Id)])) return false;
-        if (!Pytanie.Potwierdz(this, T($"Zapomnieć sieć „{s.Nazwa}”?", $"Forget the network “{s.Nazwa}”?") + (dotyczy.Length > 0 ? T($" Te tunele będą się w niej łączyć same: {string.Join(", ", dotyczy.Select(t => t.Profil.Nazwa))}.", $" These tunnels will connect automatically in it: {string.Join(", ", dotyczy.Select(t => t.Profil.Nazwa))}.") : ""), T("Zapomnij", "Forget"), true)) return false;
-        _magazyn.ZaufaneSieci.Remove(s);
-        foreach (TunelProces t in dotyczy)
+        TunnelProcess[] affected = [.. _tunnels.Where(t => t.Profile.NotInNetworks.Contains(s.Id))];
+        if (!AllowChanges() || affected.Length > 0 && !AllowAutostart([.. affected.Select(t => t.Profile.Id)])) return false;
+        if (!QuestionDialog.Confirm(this, T($"Zapomnieć sieć „{s.Name}”?", $"Forget the network “{s.Name}”?") + (affected.Length > 0 ? T($" Te tunele będą się w niej łączyć same: {string.Join(", ", affected.Select(t => t.Profile.Name))}.", $" These tunnels will connect automatically in it: {string.Join(", ", affected.Select(t => t.Profile.Name))}.") : ""), T("Zapomnij", "Forget"), true)) return false;
+        _store.TrustedNetworks.Remove(s);
+        foreach (TunnelProcess t in affected)
         {
-            t.Profil.NieWSieciach.Remove(s.Id);
-            t.ZaufanaTeraz = "";
+            t.Profile.NotInNetworks.Remove(s.Id);
+            t.TrustedNow = "";
         }
-        Zapisz();
+        Save();
         return true;
     }
 
-    public void PokazSieci()
+    public void ShowNetworks()
     {
-        if (_strona is StronaSieci { Tunel: null }) return;
-        if (Przejdz(new StronaSieci(this))) OtworzonoSieci();
+        if (_page is NetworksPage { Tunnel: null }) return;
+        if (Navigate(new NetworksPage(this))) NetworksOpened();
     }
 
-    string IOkno.NazwySieci(TunelProces t) => string.Join(", ", _magazyn.SieciDla(t.Profil).Select(s => s.Nazwa));
+    string IMainWindow.NetworkNames(TunnelProcess t) => string.Join(", ", _store.NetworksFor(t.Profile).Select(s => s.Name));
 
-    public void UstawSieci(TunelProces t)
+    public void EditNetworks(TunnelProcess t)
     {
-        if (!WolnoZmieniac()) return;
-        if (Przejdz(new StronaSieci(this, t.Profil.Nazwa, t.Profil.NieWSieciach, wybrane =>
+        if (!AllowChanges()) return;
+        if (Navigate(new NetworksPage(this, t.Profile.Name, t.Profile.NotInNetworks, selected =>
         {
-            if (wybrane.ToHashSet().SetEquals(t.Profil.NieWSieciach)) { PokazGlowna(false); return; }
-            // Regula laczy i rozlacza bez pytania, wiec potrzebna jest zgoda na jedno i drugie.
-            if (!WolnoZmieniac() || !WolnoAutostart(t.Profil.Id) || MozeDzialac(t) && !WolnoRozlaczyc(t)) return;
-            t.Profil.NieWSieciach = wybrane;
-            t.Regula.OdNowa();
-            _ponawiane.Remove(t);
-            t.ZaufanaTeraz = "";
-            Zapisz();
-            PokazGlowna(false);
-        }))) OtworzonoSieci();
+            if (selected.ToHashSet().SetEquals(t.Profile.NotInNetworks)) { ShowHome(false); return; }
+            // The rule connects and disconnects without asking, so it needs consent for both.
+            if (!AllowChanges() || !AllowAutostart(t.Profile.Id) || MayBeRunning(t) && !AllowDisconnect(t)) return;
+            t.Profile.NotInNetworks = selected;
+            t.Rule.Reset();
+            _retried.Remove(t);
+            t.TrustedNow = "";
+            Save();
+            ShowHome(false);
+        }))) NetworksOpened();
     }
 
-    private void OtworzonoSieci()
+    private void NetworksOpened()
     {
-        _czujka.Zmiana();
-        if (!_koniec) PilnujSieci();
+        _sensor.NotifyChange();
+        if (!_stopping) WatchNetworks();
     }
 }

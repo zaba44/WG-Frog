@@ -6,194 +6,194 @@ using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Xml.Linq;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Security;
 
-namespace FrogVXLAN.Usluga;
+namespace FrogVXLAN.Service;
 
 /// <summary>
-/// Uruchamianie po zalogowaniu. Program wymaga administratora, a takich Windows nie startuje z klucza Run, wiec robi to
-/// zadanie w harmonogramie: na koncie zalogowanego uzytkownika (klucze tuneli odczyta tylko ono) i bez pytania UAC.
-/// Bez pytania wolno uruchomic tylko pliki, ktorych nie zmieni zwykly program, dlatego zadanie startuje kopie z Program Files.
-/// Tunele, ustawienia i dziennik zostaja w folderze programu, a jego sciezke dostaje kopia od zadania.
+/// Starting after sign-in. The program needs administrator rights, and Windows does not start such programs from the Run key, so
+/// a scheduled task does it: under the account of the signed-in user (only that account can read the tunnel keys) and without a UAC prompt.
+/// Only files that an ordinary program cannot change may start without a prompt, so the task starts a copy from Program Files.
+/// The tunnels, settings and log stay in the program folder, and the task passes its path to the copy.
 /// </summary>
-public static class StartZWindows
+public static class WindowsStartup
 {
-    public const string Argument = "--zasobnik", ArgumentDanych = "--dane", Proba = "--proba";
-    private const string Nazwa = "WG-Frog - start z Windows";
+    public const string Argument = "--zasobnik", DataArgument = "--dane", TestArgument = "--proba";
+    private const string Name = "WG-Frog - start z Windows";
 
-    /// <summary>Osobny od folderu uslugi, bo usuniecie uslugi kasuje caly jej folder.</summary>
+    /// <summary>Separate from the service folder, because removing the service deletes its whole folder.</summary>
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WG-Frog-okno");
-    public static string Plik => Path.Combine(Folder, "WG-Frog.exe");
+    public static string FilePath => Path.Combine(Folder, "WG-Frog.exe");
 
-    /// <summary>Maly program z folderu Autostart: daje kopii czyste zmienne srodowiskowe. Dlaczego, opisuje start.c.</summary>
-    internal static string Starter => Path.Combine(Folder, "WG-Frog-start.exe");
-    private static string Stare => Path.Combine(Folder, "stare");
-    private static string Rozpakowane => Path.Combine(Folder, "biblioteki");
+    /// <summary>A small program from the Autostart folder: gives the copy clean environment variables. start.c explains why.</summary>
+    internal static string LauncherPath => Path.Combine(Folder, "WG-Frog-start.exe");
+    private static string OldFolder => Path.Combine(Folder, "stare");
+    private static string UnpackedFolder => Path.Combine(Folder, "biblioteki");
 
-    /// <summary>Czy ten proces to chroniona kopia.</summary>
-    public static bool ToJa => string.Equals(Environment.ProcessPath, Plik, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether this process is the protected copy.</summary>
+    public static bool IsThisProcess => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
 
-    private static readonly Lock Zamek = new();
+    private static readonly Lock SyncRoot = new();
 
-    /// <param name="Dane">Null = zadanie z wersji 0.8.2 i starszych, ktore uruchamia program prosto z folderu uzytkownika.</param>
-    internal sealed record Zadanie(string Program, string? Dane, bool Wlaczone)
+    /// <param name="DataFolder">Null = a task from version 0.8.2 or older, which starts the program directly from the user's folder.</param>
+    internal sealed record StartupTask(string Program, string? DataFolder, bool Enabled)
     {
-        /// <summary>Folder, z ktorego tunele pokazuje program po zalogowaniu.</summary>
-        public string Folder => Dane ?? Path.GetDirectoryName(Program) ?? "";
+        /// <summary>The folder whose tunnels the program shows after sign-in.</summary>
+        public string Folder => DataFolder ?? Path.GetDirectoryName(Program) ?? "";
     }
 
-    public static bool Wlaczony() => Odczytaj() is { Wlaczone: true };
+    public static bool IsEnabled() => ReadTask() is { Enabled: true };
 
-    public static void Ustaw(bool wlacz, Action<string> dziennik)
+    public static void Set(bool enable, Action<string> log)
     {
-        lock (Zamek)
+        lock (SyncRoot)
         {
-            if (wlacz) Zaloz(Dane.Folder, dziennik); else Usun(dziennik);
+            if (enable) Install(UserData.Folder, log); else Remove(log);
         }
     }
 
     /// <summary>
-    /// Przy kazdym uruchomieniu programu z jego folderu: przejmuje zadanie z wersji 0.8.2, odswieza kopie po aktualizacji programu
-    /// i sprzata ja, gdy zadania juz nie ma.
+    /// On every start of the program from its folder: takes over the task from version 0.8.2, refreshes the copy after a program update
+    /// and cleans it up when the task no longer exists.
     /// </summary>
-    /// <returns>Folder innej kopii programu, ktora uruchamialo stare zadanie, juz usuniete. Null = nie ma o co pytac.</returns>
-    public static string? Odnow(Action<string> dziennik)
+    /// <returns>The folder of another copy of the program that the old, already removed task used to start. Null = nothing to ask about.</returns>
+    public static string? Renew(Action<string> log)
     {
-        lock (Zamek)
+        lock (SyncRoot)
         {
-            if (ToJa) return null;
-            if (Odczytaj() is not { } z)
+            if (IsThisProcess) return null;
+            if (ReadTask() is not { } z)
             {
-                if (Directory.Exists(Folder)) UsunKopie();
+                if (Directory.Exists(Folder)) RemoveCopy();
                 return null;
             }
-            if (!z.Wlaczone) return null;   // ktos wylaczyl je w Harmonogramie albo zalozyl zwykly program, wiec praw mu nie dodajemy
-            if (z.Dane == null)
+            if (!z.Enabled) return null;   // someone disabled it in Task Scheduler or an ordinary program created it, so do not give it any rights
+            if (z.DataFolder == null)
             {
-                if (!TenSam(z.Folder, Dane.Folder) && File.Exists(z.Program))
+                if (!IsSamePath(z.Folder, UserData.Folder) && File.Exists(z.Program))
                 {
-                    Harmonogram().DeleteTask(Nazwa, 0);   // takze bez odpowiedzi na pytanie nie moze dalej dawac praw administratora
+                    OpenScheduler().DeleteTask(Name, 0);   // even without an answer to the question it must no longer give administrator rights
                     return z.Folder;
                 }
-                Przejmij(dziennik);
+                TakeOver(log);
                 return null;
             }
-            bool przeniesiony = !Directory.Exists(z.Dane);
-            if (InstalatorUslugi.Wersja(Plik) >= InstalatorUslugi.Wersja(Environment.ProcessPath!) && !Directory.Exists(Stare) && File.Exists(Starter) && !przeniesiony) return null;
-            Zaloz(przeniesiony ? Dane.Folder : z.Dane, dziennik);
+            bool moved = !Directory.Exists(z.DataFolder);
+            if (ServiceInstaller.FileVersion(FilePath) >= ServiceInstaller.FileVersion(Environment.ProcessPath!) && !Directory.Exists(OldFolder) && File.Exists(LauncherPath) && !moved) return null;
+            Install(moved ? UserData.Folder : z.DataFolder, log);
             return null;
         }
     }
 
-    /// <summary>Zamienia zadanie z 0.8.2 na bezpieczne. Gdy sie nie uda, starego nie zostawiamy.</summary>
-    public static void Przejmij(Action<string> dziennik)
+    /// <summary>Turns the 0.8.2 task into a safe one. If that fails, the old one is not kept.</summary>
+    public static void TakeOver(Action<string> log)
     {
-        lock (Zamek)
+        lock (SyncRoot)
         {
-            try { Zaloz(Dane.Folder, dziennik); }
+            try { Install(UserData.Folder, log); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Harmonogram().DeleteTask(Nazwa, 0);
+                OpenScheduler().DeleteTask(Name, 0);
                 throw new InvalidOperationException(T("Uruchamianie po zalogowaniu zostało wyłączone, bo nie udało się założyć jego bezpiecznej kopii. Włącz je ponownie w ustawieniach. ", "Starting after sign-in was turned off because its safe copy could not be created. Turn it on again in Settings. ") + e.Message, e);
             }
         }
     }
 
-    private static void Zaloz(string dane, Action<string> dziennik)
+    private static void Install(string data, Action<string> log)
     {
-        if (!Dane.Zapisywalny(dane))
-            throw new InvalidOperationException(T($"Program uruchamiany po zalogowaniu zapisuje tunele bez praw administratora, a do folderu {dane} może pisać tylko administrator. Przenieś program do zwykłego folderu, na przykład C:\\Narzedzia\\WG-Frog.", $"WG-Frog started after sign-in saves tunnels without administrator rights, but only administrators can write to {dane}. Move the program to a regular folder, for example C:\\Tools\\WG-Frog."));
-        foreach (string p in Directory.GetFiles(dane, "WG-Frog-*.json"))
+        if (!UserData.IsWritable(data))
+            throw new InvalidOperationException(T($"Program uruchamiany po zalogowaniu zapisuje tunele bez praw administratora, a do folderu {data} może pisać tylko administrator. Przenieś program do zwykłego folderu, na przykład C:\\Narzedzia\\WG-Frog.", $"WG-Frog started after sign-in saves tunnels without administrator rights, but only administrators can write to {data}. Move the program to a regular folder, for example C:\\Tools\\WG-Frog."));
+        foreach (string p in Directory.GetFiles(data, "WG-Frog-*.json"))
         {
-            try { Dane.BezPraw(() => { using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) return 0; }); }
+            try { UserData.Unprivileged(() => { using (new FileStream(p, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) return 0; }); }
             catch (UnauthorizedAccessException e) { throw new InvalidOperationException(T($"Plik {p} może otworzyć tylko administrator, więc program uruchamiany po zalogowaniu nie odczytałby tuneli.", $"Only an administrator can open {p}, so WG-Frog started after sign-in could not read the tunnels."), e); }
         }
-        if (ToJa) { Zarejestruj(dane); return; }   // pliki sa na miejscu, bo wlasnie z nich dziala ten program
-        if (InstalatorUslugi.Lite) throw new InvalidOperationException(T("Uruchamianie po zalogowaniu działa tylko w wersji samodzielnej, tej do pobrania.", "Starting after sign-in works only in the standalone version, the one available for download."));
+        if (IsThisProcess) { Register(data); return; }   // the files are in place, because this program is running from them
+        if (ServiceInstaller.IsLite) throw new InvalidOperationException(T("Uruchamianie po zalogowaniu działa tylko w wersji samodzielnej, tej do pobrania.", "Starting after sign-in works only in the standalone version, the one available for download."));
 
-        string nowe = Path.Combine(Folder, "nowe");
-        Przygotuj(Folder);
-        foreach (int pid in Ubijanie.Procesy(Plik)) Ubijanie.Zabij(pid, 5000);   // okno trzyma blokade jednej kopii, wiec to moga byc tylko resztki
-        InstalatorUslugi.Przywroc(Stare);   // poprzednia aktualizacja przerwana w polowie, np. brakiem pradu
-        bool byla = File.Exists(Plik);
+        string newFolder = Path.Combine(Folder, "nowe");
+        PrepareFolder(Folder);
+        foreach (int pid in ProcessKiller.FindProcesses(FilePath)) ProcessKiller.Kill(pid, 5000);   // the window holds the single-instance lock, so these can only be leftovers
+        ServiceInstaller.Restore(OldFolder);   // a previous update interrupted halfway, for example by a power cut
+        bool existed = File.Exists(FilePath);
         try
         {
-            Kopiuj(nowe);
-            InstalatorUslugi.Wyczysc(Rozpakowane);
-            InstalatorUslugi.Podmien(nowe, Stare);
-            Wyprobuj();
-            Zarejestruj(dane);
+            CopyFiles(newFolder);
+            ServiceInstaller.DeleteFolder(UnpackedFolder);
+            ServiceInstaller.Swap(newFolder, OldFolder);
+            TestCopy();
+            Register(data);
         }
         catch
         {
             try
             {
-                if (byla)
+                if (existed)
                 {
-                    InstalatorUslugi.Przywroc(Stare);
-                    InstalatorUslugi.Wyczysc(nowe);
-                    InstalatorUslugi.Wyczysc(Rozpakowane);
+                    ServiceInstaller.Restore(OldFolder);
+                    ServiceInstaller.DeleteFolder(newFolder);
+                    ServiceInstaller.DeleteFolder(UnpackedFolder);
                 }
-                else UsunKopie();
+                else RemoveCopy();
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { dziennik(T("UWAGA: kopia programu do startu z Windows może być niekompletna: ", "WARNING: the program copy that starts with Windows may be incomplete: ") + e.Message); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log(T("UWAGA: kopia programu do startu z Windows może być niekompletna: ", "WARNING: the program copy that starts with Windows may be incomplete: ") + e.Message); }
             throw;
         }
-        InstalatorUslugi.Wyczysc(Stare);
-        dziennik(T($"Po zalogowaniu uruchomi się WG-Frog {InstalatorUslugi.Wersja(Plik)} z chronionej kopii w {Folder}. Tunele zostają w {Path.TrimEndingDirectorySeparator(dane)}.", $"After sign-in, WG-Frog {InstalatorUslugi.Wersja(Plik)} will start from the protected copy in {Folder}. The tunnels stay in {Path.TrimEndingDirectorySeparator(dane)}."));
+        ServiceInstaller.DeleteFolder(OldFolder);
+        log(T($"Po zalogowaniu uruchomi się WG-Frog {ServiceInstaller.FileVersion(FilePath)} z chronionej kopii w {Folder}. Tunele zostają w {Path.TrimEndingDirectorySeparator(data)}.", $"After sign-in, WG-Frog {ServiceInstaller.FileVersion(FilePath)} will start from the protected copy in {Folder}. The tunnels stay in {Path.TrimEndingDirectorySeparator(data)}."));
     }
 
-    /// <summary>Pisac moga tylko administratorzy i system, takze gdy Windows za wlasciciela plikow uznaje uzytkownika, a nie grupe.</summary>
-    private static void Przygotuj(string folder)
+    /// <summary>Only administrators and the system can write, also when Windows makes the user rather than the group the owner of the files.</summary>
+    private static void PrepareFolder(string folder)
     {
         var u = new DirectorySecurity();
         u.SetAccessRuleProtection(true, false);
-        foreach (var (kto, co) in new[] { (WellKnownSidType.LocalSystemSid, FileSystemRights.FullControl), (WellKnownSidType.BuiltinAdministratorsSid, FileSystemRights.FullControl),
+        foreach (var (account, rights) in new[] { (WellKnownSidType.LocalSystemSid, FileSystemRights.FullControl), (WellKnownSidType.BuiltinAdministratorsSid, FileSystemRights.FullControl),
                      (WellKnownSidType.BuiltinUsersSid, FileSystemRights.ReadAndExecute), (WellKnownSidType.WinCreatorOwnerRightsSid, FileSystemRights.ReadAndExecute) })
-            u.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(kto, null), co, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            u.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(account, null), rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         u.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
         var d = new DirectoryInfo(folder);
         if (d.Exists) d.SetAccessControl(u); else d.Create(u);
         Directory.CreateDirectory(Path.Combine(folder, "temp"));
-        Directory.CreateDirectory(Rozpakowane);
+        Directory.CreateDirectory(UnpackedFolder);
     }
 
-    private static void Kopiuj(string dokad)
+    private static void CopyFiles(string destination)
     {
-        InstalatorUslugi.Wyczysc(dokad);
-        InstalatorUslugi.KopiujProgram(dokad);
-        using (Stream z = typeof(StartZWindows).Assembly.GetManifestResourceStream("WG-Frog-start.exe")!)
-        using (FileStream k = File.Create(Path.Combine(dokad, Path.GetFileName(Starter)))) z.CopyTo(k);
-        // Sterownik karty VXLAN. Podmienionego Windows nie przyjmie, bo sprawdza jego podpis.
-        string tap = InstalatorKarty.FolderSterownika, cel = Path.Combine(dokad, "sterownik", Path.GetFileName(tap));
+        ServiceInstaller.DeleteFolder(destination);
+        ServiceInstaller.CopyProgram(destination);
+        using (Stream z = typeof(WindowsStartup).Assembly.GetManifestResourceStream("WG-Frog-start.exe")!)
+        using (FileStream k = File.Create(Path.Combine(destination, Path.GetFileName(LauncherPath)))) z.CopyTo(k);
+        // The VXLAN adapter driver. Windows will not accept a replaced one, because it checks its signature.
+        string tap = AdapterInstaller.DriverFolder, target = Path.Combine(destination, "sterownik", Path.GetFileName(tap));
         if (!Directory.Exists(tap)) return;
-        Directory.CreateDirectory(cel);
-        foreach (string p in Directory.GetFiles(tap).Where(p => Path.GetExtension(p).ToLowerInvariant() is ".inf" or ".sys" or ".cat")) File.Copy(p, Path.Combine(cel, Path.GetFileName(p)), true);
+        Directory.CreateDirectory(target);
+        foreach (string p in Directory.GetFiles(tap).Where(p => Path.GetExtension(p).ToLowerInvariant() is ".inf" or ".sys" or ".cat")) File.Copy(p, Path.Combine(target, Path.GetFileName(p)), true);
     }
 
-    /// <summary>Kopia musi sie uruchomic, zanim stara zniknie. Przy okazji rozpakowuje swoje biblioteki.</summary>
-    private static void Wyprobuj()
+    /// <summary>The copy has to start before the old one disappears. While at it, it unpacks its libraries.</summary>
+    private static void TestCopy()
     {
-        using Process p = Process.Start(new ProcessStartInfo(Starter, Proba) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Folder })!;   // ta sama droga co po zalogowaniu
-        if (!p.WaitForExit(65_000)) { Ubijanie.Zabij(p.Id, 5000); throw NieDziala("60 s"); }
-        if (p.ExitCode != 0) throw NieDziala(T("kod ", "code ") + p.ExitCode);
+        using Process p = Process.Start(new ProcessStartInfo(LauncherPath, TestArgument) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Folder })!;   // the same way as after sign-in
+        if (!p.WaitForExit(65_000)) { ProcessKiller.Kill(p.Id, 5000); throw NotWorking("60 s"); }
+        if (p.ExitCode != 0) throw NotWorking(T("kod ", "code ") + p.ExitCode);
 
-        static InvalidOperationException NieDziala(string s) => new(T($"Kopia programu w {Folder} nie uruchamia się ({s}).", $"The program copy in {Folder} does not start ({s})."));
+        static InvalidOperationException NotWorking(string s) => new(T($"Kopia programu w {Folder} nie uruchamia się ({s}).", $"The program copy in {Folder} does not start ({s})."));
     }
 
-    private static void Usun(Action<string> dziennik)
+    private static void Remove(Action<string> log)
     {
-        if (Odczytaj() != null) Harmonogram().DeleteTask(Nazwa, 0);
-        if (ToJa) { dziennik(T($"Uruchamianie po zalogowaniu wyłączone. Folder {Folder} zniknie, gdy następnym razem uruchomisz program z jego folderu.", $"Starting after sign-in is off. The folder {Folder} will be removed the next time you start the program from its own folder.")); return; }
-        UsunKopie();
+        if (ReadTask() != null) OpenScheduler().DeleteTask(Name, 0);
+        if (IsThisProcess) { log(T($"Uruchamianie po zalogowaniu wyłączone. Folder {Folder} zniknie, gdy następnym razem uruchomisz program z jego folderu.", $"Starting after sign-in is off. The folder {Folder} will be removed the next time you start the program from its own folder.")); return; }
+        RemoveCopy();
     }
 
-    private static void UsunKopie()
+    private static void RemoveCopy()
     {
-        foreach (int pid in Ubijanie.Procesy(Plik)) Ubijanie.Zabij(pid, 5000);
-        SystemSieci.Uruchom("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "program=" + Plik);
+        foreach (int pid in ProcessKiller.FindProcesses(FilePath)) ProcessKiller.Kill(pid, 5000);
+        WindowsNetwork.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "program=" + FilePath);
         for (int i = 0; Directory.Exists(Folder); i++)
         {
             try { Directory.Delete(Folder, true); }
@@ -201,69 +201,69 @@ public static class StartZWindows
         }
     }
 
-    internal static bool TenSam(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSamePath(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
-    private static dynamic Harmonogram()
+    private static dynamic OpenScheduler()
     {
         dynamic s = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("0F87369F-A4E5-4CFC-BD3E-73E6154572DD"), true)!)!;
         s.Connect();
         return s.GetFolder(@"\");
     }
 
-    internal static Zadanie? Odczytaj()
+    internal static StartupTask? ReadTask()
     {
-        try { return ZXml((string)Harmonogram().GetTask(Nazwa).Xml); }
+        try { return ParseXml((string)OpenScheduler().GetTask(Name).Xml); }
         catch (FileNotFoundException) { return null; }
         catch (COMException e) when (e.HResult == unchecked((int)0x80070002)) { return null; }
     }
 
-    internal static Zadanie? ZXml(string xml)
+    internal static StartupTask? ParseXml(string xml)
     {
         XElement? e = XDocument.Parse(xml).Descendants().FirstOrDefault(x => x.Name.LocalName == "Exec");
-        string? Pole(string n) => e?.Elements().FirstOrDefault(x => x.Name.LocalName == n)?.Value;
-        if (Pole("Command") is not { Length: > 0 } program) return null;
-        string argumenty = Pole("Arguments") ?? "";
-        int i = argumenty.IndexOf(ArgumentDanych + " \"", StringComparison.Ordinal);
-        XElement[] wszystkie = [.. XDocument.Parse(xml).Descendants()];
-        bool wlaczone = wszystkie.Any(x => x.Name.LocalName == "RunLevel" && x.Value.Trim() == "HighestAvailable")
-            && !wszystkie.Any(x => x.Name.LocalName == "Enabled" && x.Parent?.Name.LocalName == "Settings" && x.Value.Trim() is "false" or "0");
-        return new(program.Trim('"'), i < 0 || !TenSam(program.Trim('"'), Starter) ? null : argumenty[(i + ArgumentDanych.Length + 2)..].TrimEnd().TrimEnd('"'), wlaczone);
+        string? ReadField(string n) => e?.Elements().FirstOrDefault(x => x.Name.LocalName == n)?.Value;
+        if (ReadField("Command") is not { Length: > 0 } program) return null;
+        string arguments = ReadField("Arguments") ?? "";
+        int i = arguments.IndexOf(DataArgument + " \"", StringComparison.Ordinal);
+        XElement[] all = [.. XDocument.Parse(xml).Descendants()];
+        bool enabled = all.Any(x => x.Name.LocalName == "RunLevel" && x.Value.Trim() == "HighestAvailable")
+            && !all.Any(x => x.Name.LocalName == "Enabled" && x.Parent?.Name.LocalName == "Settings" && x.Value.Trim() is "false" or "0");
+        return new(program.Trim('"'), i < 0 || !IsSamePath(program.Trim('"'), LauncherPath) ? null : arguments[(i + DataArgument.Length + 2)..].TrimEnd().TrimEnd('"'), enabled);
     }
 
     /// <summary>
-    /// Bez pliku posredniego: podmieniony w chwili zakladania dalby cudzemu programowi prawa administratora. Zawsze od nowa, bo zmienione
-    /// zadanie zachowaloby wlasciciela i uprawnienia, a zadanie o tej nazwie mogl wczesniej zalozyc zwykly program.
+    /// Without an intermediate file: one replaced while the task is being created would give a foreign program administrator rights. Always from scratch, because
+    /// a modified task would keep its owner and permissions, and an ordinary program may have created a task with this name earlier.
     /// </summary>
-    private static void Zarejestruj(string dane)
+    private static void Register(string data)
     {
-        const int zaloz = 2, bezPrawKonta = 0x10, zalogowany = 3;
-        string ja = WindowsIdentity.GetCurrent().User!.Value;
-        dynamic folder = Harmonogram();
-        string? poprzednie = Odczytaj() is { } z ? (z.Dane == null || !z.Wlaczone ? "" : Xml(ja, Starter, Argumenty(z.Dane))) : null;
-        if (poprzednie != null) folder.DeleteTask(Nazwa, 0);
-        try { Dodaj(Xml(ja, Starter, Argumenty(dane))); }
-        catch when (poprzednie is { Length: > 0 })
+        const int create = 2, limitedSid = 0x10, interactiveSid = 3;
+        string me = WindowsIdentity.GetCurrent().User!.Value;
+        dynamic folder = OpenScheduler();
+        string? previous = ReadTask() is { } z ? (z.DataFolder == null || !z.Enabled ? "" : BuildXml(me, LauncherPath, BuildArguments(z.DataFolder))) : null;
+        if (previous != null) folder.DeleteTask(Name, 0);
+        try { Add(BuildXml(me, LauncherPath, BuildArguments(data))); }
+        catch when (previous is { Length: > 0 })
         {
-            Dodaj(poprzednie);   // wraca poprzednia kopia, wiec jej zadanie tez
+            Add(previous);   // the previous copy returns, so its task does too
             throw;
         }
 
-        void Dodaj(string xml) => folder.RegisterTask(Nazwa, xml, zaloz | bezPrawKonta, null, null, zalogowany, $"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{ja})");
+        void Add(string xml) => folder.RegisterTask(Name, xml, create | limitedSid, null, null, interactiveSid, $"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{me})");
     }
 
-    /// <summary>Ukosnik przed cudzyslowem zmienilby jego znaczenie, stad folder glowny dysku jako E:\.</summary>
-    internal static string Argumenty(string dane)
+    /// <summary>A backslash before the quote would change its meaning, hence E:\. for the root folder of a drive.</summary>
+    internal static string BuildArguments(string data)
     {
-        string f = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dane));
-        return $"{Argument} {ArgumentDanych} \"{(f.EndsWith('\\') ? f + "." : f)}\"";
+        string f = Path.TrimEndingDirectorySeparator(Path.GetFullPath(data));
+        return $"{Argument} {DataArgument} \"{(f.EndsWith('\\') ? f + "." : f)}\"";
     }
 
-    /// <summary>Domyslne zadanie nie ruszyloby na baterii i skonczyloby sie po trzech dniach, stad wlasny opis.</summary>
-    public static string Xml(string uzytkownik, string program, string argumenty) => $"""
+    /// <summary>A default task would not start on battery and would end after three days, hence our own definition.</summary>
+    public static string BuildXml(string user, string program, string arguments) => $"""
         <?xml version="1.0" encoding="UTF-16"?>
         <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-          <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{uzytkownik}</UserId></LogonTrigger></Triggers>
-          <Principals><Principal id="Author"><UserId>{uzytkownik}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+          <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+          <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
           <Settings>
             <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
             <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -271,7 +271,7 @@ public static class StartZWindows
             <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
             <Priority>5</Priority>
           </Settings>
-          <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(program)}</Command><Arguments>{SecurityElement.Escape(argumenty)}</Arguments><WorkingDirectory>{SecurityElement.Escape(Path.GetDirectoryName(program))}</WorkingDirectory></Exec></Actions>
+          <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(program)}</Command><Arguments>{SecurityElement.Escape(arguments)}</Arguments><WorkingDirectory>{SecurityElement.Escape(Path.GetDirectoryName(program))}</WorkingDirectory></Exec></Actions>
         </Task>
         """;
 }

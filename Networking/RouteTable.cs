@@ -4,24 +4,24 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
-namespace FrogVXLAN.Siec;
+namespace FrogVXLAN.Networking;
 
-public sealed record WpisTrasy(int Interfejs, IPNetwork Siec, IPAddress Brama);
+public sealed record RouteEntry(int Interface, IPNetwork Network, IPAddress Gateway);
 
-/// <summary>Adresy, trasy i DNS karty WireGuard. Wszystko znika razem z karta.</summary>
-public static unsafe partial class Trasy
+/// <summary>Addresses, routes and DNS of the WireGuard adapter. Everything disappears together with the adapter.</summary>
+public static unsafe partial class RouteTable
 {
-    private const int RozmiarTrasy = 104, RozmiarAdresu = 80;
+    private const int RouteSize = 104, AddressSize = 80;
     private const int ERROR_NOT_FOUND = 1168, ERROR_OBJECT_ALREADY_EXISTS = 5010;
 
-    [LibraryImport("iphlpapi.dll")] private static partial int GetIpForwardTable2(ushort rodzina, byte** tabela);
-    [LibraryImport("iphlpapi.dll")] private static partial void FreeMibTable(void* tabela);
+    [LibraryImport("iphlpapi.dll")] private static partial int GetIpForwardTable2(ushort family, byte** table);
+    [LibraryImport("iphlpapi.dll")] private static partial void FreeMibTable(void* table);
     [LibraryImport("iphlpapi.dll")] private static partial void InitializeIpForwardEntry(byte* w);
     [LibraryImport("iphlpapi.dll")] private static partial int CreateIpForwardEntry2(byte* w);
     [LibraryImport("iphlpapi.dll")] private static partial void InitializeUnicastIpAddressEntry(byte* w);
     [LibraryImport("iphlpapi.dll")] private static partial int CreateUnicastIpAddressEntry(byte* w);
-    [LibraryImport("iphlpapi.dll")] private static partial int ConvertInterfaceLuidToIndex(ulong* luid, int* indeks);
-    [LibraryImport("iphlpapi.dll")] private static partial int SetInterfaceDnsSettings(Guid karta, DNS_INTERFACE_SETTINGS* u);
+    [LibraryImport("iphlpapi.dll")] private static partial int ConvertInterfaceLuidToIndex(ulong* luid, int* index);
+    [LibraryImport("iphlpapi.dll")] private static partial int SetInterfaceDnsSettings(Guid adapter, DNS_INTERFACE_SETTINGS* u);
 
     private struct DNS_INTERFACE_SETTINGS
     {
@@ -32,102 +32,102 @@ public static unsafe partial class Trasy
         public char* ProfileNameServer;
     }
 
-    public static int Indeks(ulong luid)
+    public static int AdapterIndex(ulong luid)
     {
         int i;
-        int blad = ConvertInterfaceLuidToIndex(&luid, &i);
-        return blad == 0 ? i : throw new Win32Exception(blad);
+        int error = ConvertInterfaceLuidToIndex(&luid, &i);
+        return error == 0 ? i : throw new Win32Exception(error);
     }
 
-    public static List<WpisTrasy> Wszystkie()
+    public static List<RouteEntry> ReadAll()
     {
-        var lista = new List<WpisTrasy>();
+        var list = new List<RouteEntry>();
         byte* t;
-        int blad = GetIpForwardTable2(0, &t);
-        if (blad != 0) throw new Win32Exception(blad);
+        int error = GetIpForwardTable2(0, &t);
+        if (error != 0) throw new Win32Exception(error);
         try
         {
-            int ile = *(int*)t;
-            for (int i = 0; i < ile; i++)
+            int count = *(int*)t;
+            for (int i = 0; i < count; i++)
             {
-                byte* w = t + 8 + i * RozmiarTrasy;
-                if (CzytajAdres(w + 12) is { } siec && CzytajAdres(w + 44) is { } brama)
-                    lista.Add(new WpisTrasy(*(int*)(w + 8), Sieci.Utworz(siec, w[40]), brama));
+                byte* w = t + 8 + i * RouteSize;
+                if (ReadAddress(w + 12) is { } network && ReadAddress(w + 44) is { } gateway)
+                    list.Add(new RouteEntry(*(int*)(w + 8), IpNetworks.Create(network, w[40]), gateway));
             }
         }
         finally { FreeMibTable(t); }
-        return lista;
+        return list;
     }
 
-    public static void Dodaj(ulong luid, IPNetwork siec)
+    public static void Add(ulong luid, IPNetwork network)
     {
-        byte* w = stackalloc byte[RozmiarTrasy];
+        byte* w = stackalloc byte[RouteSize];
         InitializeIpForwardEntry(w);
         *(ulong*)w = luid;
-        ZapiszAdres(w + 12, siec.BaseAddress, 0);
-        w[40] = (byte)siec.PrefixLength;
-        *(ushort*)(w + 44) = (ushort)siec.BaseAddress.AddressFamily;   // brama zerowa = prosto do karty
+        WriteAddress(w + 12, network.BaseAddress, 0);
+        w[40] = (byte)network.PrefixLength;
+        *(ushort*)(w + 44) = (ushort)network.BaseAddress.AddressFamily;   // zero gateway = directly to the adapter
         *(int*)(w + 84) = 0;
-        Ponawiaj(() => CreateIpForwardEntry2(w), T($"trasa {siec}", $"route {siec}"));
+        Retry(() => CreateIpForwardEntry2(w), T($"trasa {network}", $"route {network}"));
     }
 
-    public static void DodajAdres(ulong luid, IPAddress adres, int prefiks)
+    public static void AddAddress(ulong luid, IPAddress address, int prefix)
     {
-        byte* w = stackalloc byte[RozmiarAdresu];
+        byte* w = stackalloc byte[AddressSize];
         InitializeUnicastIpAddressEntry(w);
-        ZapiszAdres(w, adres, 0);
+        WriteAddress(w, address, 0);
         *(ulong*)(w + 32) = luid;
-        w[60] = (byte)prefiks;
-        *(int*)(w + 64) = 4;   // od razu gotowy, bez szukania duplikatow
-        Ponawiaj(() => CreateUnicastIpAddressEntry(w), T($"adres {adres}/{prefiks}", $"address {adres}/{prefiks}"));
+        w[60] = (byte)prefix;
+        *(int*)(w + 64) = 4;   // ready at once, without duplicate address detection
+        Retry(() => CreateUnicastIpAddressEntry(w), T($"adres {address}/{prefix}", $"address {address}/{prefix}"));
     }
 
-    private static void Ponawiaj(Func<int> praca, string co)
+    private static void Retry(Func<int> work, string what)
     {
-        // Przez chwile po zalozeniu karty stos IP jeszcze jej nie zna.
-        for (int proba = 0; ; proba++)
+        // For a moment after the adapter is created the IP stack does not know it yet.
+        for (int attempt = 0; ; attempt++)
         {
-            int blad = praca();
-            if (blad is 0 or ERROR_OBJECT_ALREADY_EXISTS) return;
-            if (blad != ERROR_NOT_FOUND || proba == 40) throw new InvalidOperationException(T($"Windows nie przyjął: {co} ({new Win32Exception(blad).Message})", $"Windows did not accept: {co} ({new Win32Exception(blad).Message})"));
+            int error = work();
+            if (error is 0 or ERROR_OBJECT_ALREADY_EXISTS) return;
+            if (error != ERROR_NOT_FOUND || attempt == 40) throw new InvalidOperationException(T($"Windows nie przyjął: {what} ({new Win32Exception(error).Message})", $"Windows did not accept: {what} ({new Win32Exception(error).Message})"));
             Thread.Sleep(100);
         }
     }
 
-    /// <summary>Puste listy czyszcza ustawienia, ktore Windows pamieta dla karty o tym identyfikatorze.</summary>
-    public static void UstawDns(Guid karta, IEnumerable<IPAddress> serwery, IEnumerable<string> domeny)
+    /// <summary>Empty lists clear the settings Windows remembers for an adapter with this id.</summary>
+    public static void SetDns(Guid adapter, IEnumerable<IPAddress> servers, IEnumerable<string> domains)
     {
-        IPAddress[] wszystkie = [.. serwery];
+        IPAddress[] all = [.. servers];
         foreach (AddressFamily r in new[] { AddressFamily.InterNetwork, AddressFamily.InterNetworkV6 })
         {
-            string s = string.Join(",", wszystkie.Where(a => a.AddressFamily == r)), d = string.Join(",", domeny);
+            string s = string.Join(",", all.Where(a => a.AddressFamily == r)), d = string.Join(",", domains);
             fixed (char* ps = s, pd = d)
             {
                 DNS_INTERFACE_SETTINGS u = new()
                 {
                     Version = 1,
-                    Flags = 0x2 | 0x4 | 0x8 | (r == AddressFamily.InterNetworkV6 ? 1u : 0),   // serwery, domeny, rejestracja (wylaczona)
+                    Flags = 0x2 | 0x4 | 0x8 | (r == AddressFamily.InterNetworkV6 ? 1u : 0),   // servers, domains, registration (disabled)
                     NameServer = ps,
                     SearchList = pd,
                 };
-                int blad = SetInterfaceDnsSettings(karta, &u);
-                if (blad != 0 && (s.Length > 0 || d.Length > 0)) throw new InvalidOperationException(T("Windows nie przyjął serwerów DNS: ", "Windows did not accept the DNS servers: ") + new Win32Exception(blad).Message);
+                int error = SetInterfaceDnsSettings(adapter, &u);
+                if (error != 0 && (s.Length > 0 || d.Length > 0)) throw new InvalidOperationException(T("Windows nie przyjął serwerów DNS: ", "Windows did not accept the DNS servers: ") + new Win32Exception(error).Message);
             }
         }
     }
 
-    /// <summary>SOCKADDR_INET: rodzina, port, adres.</summary>
-    public static void ZapiszAdres(byte* p, IPAddress a, int port)
+    /// <summary>SOCKADDR_INET: family, port, address.</summary>
+    public static void WriteAddress(byte* p, IPAddress a, int port)
     {
         new Span<byte>(p, 28).Clear();
         *(ushort*)p = (ushort)a.AddressFamily;
         p[2] = (byte)(port >> 8);
         p[3] = (byte)port;
-        int gdzie = a.AddressFamily == AddressFamily.InterNetwork ? 4 : 8;
-        a.TryWriteBytes(new Span<byte>(p + gdzie, 28 - gdzie), out _);
+        int where = a.AddressFamily == AddressFamily.InterNetwork ? 4 : 8;
+        a.TryWriteBytes(new Span<byte>(p + where, 28 - where), out _);
     }
 
-    public static IPAddress? CzytajAdres(byte* p) => (AddressFamily)(*(ushort*)p) switch
+    public static IPAddress? ReadAddress(byte* p) => (AddressFamily)(*(ushort*)p) switch
     {
         AddressFamily.InterNetwork => new IPAddress(new ReadOnlySpan<byte>(p + 4, 4)),
         AddressFamily.InterNetworkV6 => new IPAddress(new ReadOnlySpan<byte>(p + 8, 16)),

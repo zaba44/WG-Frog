@@ -6,22 +6,22 @@ using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.Json;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 
-namespace FrogVXLAN.Usluga;
+namespace FrogVXLAN.Service;
 
-/// <summary>Usluga Windows: zegar i kanal dla okna wokol <see cref="PracaUslugi"/>.</summary>
-internal sealed class UslugaWindows : ServiceBase
+/// <summary>The Windows service: a timer and a pipe for the window around <see cref="ServiceCore"/>.</summary>
+internal sealed class WindowsService : ServiceBase
 {
-    public const string Argument = "--usluga", Kanal = "WG-Frog-usluga";
-    private const int NajdluzszyRozkaz = 1 << 20;
+    public const string Argument = "--usluga", PipeName = "WG-Frog-usluga";
+    private const int MaxCommandLength = 1 << 20;
 
-    private readonly PracaUslugi _praca = new(InstalatorUslugi.Dane);
-    private readonly CancellationTokenSource _koniec = new();
+    private readonly ServiceCore _core = new(ServiceInstaller.DataFolder);
+    private readonly CancellationTokenSource _stopping = new();
 
-    public UslugaWindows()
+    public WindowsService()
     {
-        ServiceName = InstalatorUslugi.Nazwa;
+        ServiceName = ServiceInstaller.Name;
         AutoLog = false;
         CanShutdown = true;
         CanHandleSessionChangeEvent = true;
@@ -29,38 +29,38 @@ internal sealed class UslugaWindows : ServiceBase
 
     protected override void OnStart(string[] args)
     {
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => _praca.Dziennik(T("BŁĄD, usługa się kończy: ", "ERROR, the service is ending: ") + e.ExceptionObject);
-        _praca.Dziennik(T($"Start usługi {InstalatorUslugi.Wersja(Environment.ProcessPath!)}.", $"Service {InstalatorUslugi.Wersja(Environment.ProcessPath!)} started."));
-        _praca.Wczytaj();
-        NetworkChange.NetworkAddressChanged += (_, _) => _praca.ZmianaSieci();
-        new Thread(Zegar) { IsBackground = true, Name = "Zegar" }.Start();
-        foreach (bool pierwszy in new[] { true, false })
-            _ = Task.Run(() => Obsluguj(() => NamedPipeServerStreamAcl.Create(Kanal, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, Uprawnienia()), _praca, pierwszy, _koniec.Token));
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => _core.Log(T("BŁĄD, usługa się kończy: ", "ERROR, the service is ending: ") + e.ExceptionObject);
+        _core.Log(T($"Start usługi {ServiceInstaller.FileVersion(Environment.ProcessPath!)}.", $"Service {ServiceInstaller.FileVersion(Environment.ProcessPath!)} started."));
+        _core.Load();
+        NetworkChange.NetworkAddressChanged += (_, _) => _core.OnNetworkChanged();
+        new Thread(OnTick) { IsBackground = true, Name = "Timer" }.Start();
+        foreach (bool first in new[] { true, false })
+            _ = Task.Run(() => Serve(() => NamedPipeServerStreamAcl.Create(PipeName, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, BuildAccess()), _core, first, _stopping.Token));
     }
 
-    private void Zegar()
+    private void OnTick()
     {
-        bool zapora = false;
-        for (int s = 0; !_koniec.IsCancellationRequested; s++)
+        bool firewall = false;
+        for (int s = 0; !_stopping.IsCancellationRequested; s++)
         {
             try
             {
-                if (!zapora && s % 10 == 0)
+                if (!firewall && s % 10 == 0)
                 {
-                    // Przy starcie Windows zapora moze jeszcze nie dzialac. Wychodzace tunele dzialaja i bez tej reguly.
-                    if (s == 0) SystemSieci.UsunRegule();
-                    try { SystemSieci.DodajReguleWg(); zapora = true; }
-                    catch (InvalidOperationException e) { if (s == 0) _praca.Dziennik(e.Message); }
+                    // The firewall may not be running yet when Windows starts. Outgoing tunnels work without this rule too.
+                    if (s == 0) WindowsNetwork.RemoveFirewallRule();
+                    try { WindowsNetwork.AddWireGuardFirewallRule(); firewall = true; }
+                    catch (InvalidOperationException e) { if (s == 0) _core.Log(e.Message); }
                 }
-                _praca.Tyknij();
+                _core.Tick();
             }
-            catch (Exception e) { _praca.Dziennik(T("BŁĄD: ", "ERROR: ") + e.Message); }
-            _koniec.Token.WaitHandle.WaitOne(1000);
+            catch (Exception e) { _core.Log(T("BŁĄD: ", "ERROR: ") + e.Message); }
+            _stopping.Token.WaitHandle.WaitOne(1000);
         }
     }
 
-    /// <summary>Tylko administratorzy tego komputera, nigdy przez siec.</summary>
-    internal static PipeSecurity Uprawnienia()
+    /// <summary>Only administrators of this computer, never over the network.</summary>
+    internal static PipeSecurity BuildAccess()
     {
         var u = new PipeSecurity();
         u.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
@@ -69,78 +69,78 @@ internal sealed class UslugaWindows : ServiceBase
         return u;
     }
 
-    internal static async Task Obsluguj(Func<NamedPipeServerStream> nowy, PracaUslugi praca, bool pierwszy, CancellationToken koniec)
+    internal static async Task Serve(Func<NamedPipeServerStream> fresh, ServiceCore work, bool first, CancellationToken stop)
     {
-        while (!koniec.IsCancellationRequested)
+        while (!stop.IsCancellationRequested)
         {
             try
             {
-                using NamedPipeServerStream p = nowy();
-                await p.WaitForConnectionAsync(koniec);
-                await Odpowiedz(p, praca);
+                using NamedPipeServerStream p = fresh();
+                await p.WaitForConnectionAsync(stop);
+                await Answer(p, work);
             }
-            catch (OperationCanceledException) when (koniec.IsCancellationRequested) { return; }
-            catch (OperationCanceledException) { /* klient milczal, czekamy na nastepnego */ }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch (OperationCanceledException) { /* the client was silent; wait for the next one */ }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                if (pierwszy && e is UnauthorizedAccessException) praca.Dziennik(T("BŁĄD: kanał usługi jest zajęty przez inny program: ", "ERROR: another program is using the service channel: ") + e.Message);
+                if (first && e is UnauthorizedAccessException) work.Log(T("BŁĄD: kanał usługi jest zajęty przez inny program: ", "ERROR: another program is using the service channel: ") + e.Message);
                 await Task.Delay(1000);
             }
-            catch (Exception e) { praca.Dziennik(T("BŁĄD w kanale usługi: ", "ERROR in the service channel: ") + e.Message); await Task.Delay(1000); }
+            catch (Exception e) { work.Log(T("BŁĄD w kanale usługi: ", "ERROR in the service channel: ") + e.Message); await Task.Delay(1000); }
         }
     }
 
-    internal static int CzasKlienta = 10_000;   // testy skracaja
+    internal static int ClientTimeout = 10_000;   // shortened in tests
 
-    internal static async Task Odpowiedz(Stream p, PracaUslugi praca)
+    internal static async Task Answer(Stream p, ServiceCore work)
     {
-        using var czas = new CancellationTokenSource(CzasKlienta);   // klient, ktory milczy, nie moze zajac kanalu
-        string? linia = await CzytajLinie(p, czas.Token);
-        if (linia == null) return;
-        Odpowiedz o;
+        using var timeout = new CancellationTokenSource(ClientTimeout);   // a silent client must not occupy the pipe
+        string? line = await ReadLine(p, timeout.Token);
+        if (line == null) return;
+        ServiceReply o;
         try
         {
-            Rozkaz r = JsonSerializer.Deserialize(linia, JsonUslugi.Default.Rozkaz) ?? throw new InvalidOperationException(T("Puste polecenie.", "Empty command."));
-            o = await Task.Run(() => praca.Wykonaj(r));
+            ServiceCommand r = JsonSerializer.Deserialize(line, ServiceJson.Default.ServiceCommand) ?? throw new InvalidOperationException(T("Puste polecenie.", "Empty command."));
+            o = await Task.Run(() => work.Execute(r));
         }
-        catch (Exception e) { o = new Odpowiedz { Blad = e is AggregateException a ? a.GetBaseException().Message : e.Message }; }
-        using var czasOdpowiedzi = new CancellationTokenSource(CzasKlienta);
-        await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(o, JsonUslugi.Default.Odpowiedz) + "\n"), czasOdpowiedzi.Token);
-        await p.FlushAsync(czasOdpowiedzi.Token);
+        catch (Exception e) { o = new ServiceReply { Error = e is AggregateException a ? a.GetBaseException().Message : e.Message }; }
+        using var replyTimeout = new CancellationTokenSource(ClientTimeout);
+        await p.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(o, ServiceJson.Default.ServiceReply) + "\n"), replyTimeout.Token);
+        await p.FlushAsync(replyTimeout.Token);
         if (p is not NamedPipeServerStream s) return;
-        try { await Task.Run(s.WaitForPipeDrain).WaitAsync(czasOdpowiedzi.Token); }
-        catch (OperationCanceledException) { s.Disconnect(); }   // klient nie odebral odpowiedzi
+        try { await Task.Run(s.WaitForPipeDrain).WaitAsync(replyTimeout.Token); }
+        catch (OperationCanceledException) { s.Disconnect(); }   // the client did not collect the reply
     }
 
-    private static async Task<string?> CzytajLinie(Stream p, CancellationToken stop)
+    private static async Task<string?> ReadLine(Stream p, CancellationToken stop)
     {
-        using var pamiec = new MemoryStream();
+        using var memory = new MemoryStream();
         var b = new byte[4096];
-        while (pamiec.Length < NajdluzszyRozkaz)
+        while (memory.Length < MaxCommandLength)
         {
             int n = await p.ReadAsync(b, stop);
             if (n == 0) return null;
-            pamiec.Write(b, 0, n);
-            if (b[n - 1] == '\n') return Encoding.UTF8.GetString(pamiec.GetBuffer(), 0, (int)pamiec.Length);
+            memory.Write(b, 0, n);
+            if (b[n - 1] == '\n') return Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);
         }
         return null;
     }
 
     protected override void OnSessionChange(SessionChangeDescription z)
     {
-        if (z.Reason == SessionChangeReason.SessionLogoff) _praca.Wylogowanie();
+        if (z.Reason == SessionChangeReason.SessionLogoff) _core.OnSignOut();
     }
 
-    protected override void OnStop() => Zamknij();
-    protected override void OnShutdown() => Zamknij();
+    protected override void OnStop() => CloseConnection();
+    protected override void OnShutdown() => CloseConnection();
 
-    private void Zamknij()
+    private void CloseConnection()
     {
-        if (_koniec.IsCancellationRequested) return;
-        try { RequestAdditionalTime(30_000); } catch (InvalidOperationException) { /* przy zamykaniu Windows nie mozna o to prosic */ }
-        _koniec.Cancel();
-        _praca.Zakoncz();
-        SystemSieci.UsunReguleWg();
-        _praca.Dziennik(T("Usługa zatrzymana.", "Service stopped."));
+        if (_stopping.IsCancellationRequested) return;
+        try { RequestAdditionalTime(30_000); } catch (InvalidOperationException) { /* this cannot be requested while Windows is shutting down */ }
+        _stopping.Cancel();
+        _core.Shutdown();
+        WindowsNetwork.RemoveWireGuardFirewallRule();
+        _core.Log(T("Usługa zatrzymana.", "Service stopped."));
     }
 }

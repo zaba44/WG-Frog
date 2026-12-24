@@ -3,89 +3,89 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Usluga;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Service;
+using FrogVXLAN.Security;
 using Xunit;
 
-namespace FrogVXLAN.Testy;
+namespace FrogVXLAN.Tests;
 
 /// <summary>
 /// The files next to this test were written by WG-Frog 0.8.3, before the code was translated to English. Every property in them has a value,
 /// so a renamed or lost one shows up as a difference. The keys and passwords are made up.
 /// </summary>
-[Collection("sejf")]
-public class ZgodnoscTesty
+[Collection("vault")]
+public class CompatibilityTests
 {
-    private const string Haslo = "zażółć gęślą jaźń";
+    private const string Password = "zażółć gęślą jaźń";
 
-    private static string Wzorzec(string nazwa, [CallerFilePath] string tenPlik = "") => Path.Combine(Path.GetDirectoryName(tenPlik)!, "Zgodnosc083", nazwa);
+    private static string Sample(string name, [CallerFilePath] string thisFile = "") => Path.Combine(Path.GetDirectoryName(thisFile)!, "Compatibility083", name);
 
-    private static T TamIZPowrotem<T>(string nazwa, JsonTypeInfo<T> typ)
+    private static T RoundTrip<T>(string name, JsonTypeInfo<T> type)
     {
-        string stare = File.ReadAllText(Wzorzec(nazwa));
-        T w = JsonSerializer.Deserialize(stare, typ)!;
-        Assert.Equal(stare.ReplaceLineEndings(), JsonSerializer.Serialize(w, typ).ReplaceLineEndings());
+        string old = File.ReadAllText(Sample(name));
+        T w = JsonSerializer.Deserialize(old, type)!;
+        Assert.Equal(old.ReplaceLineEndings(), JsonSerializer.Serialize(w, type).ReplaceLineEndings());
         return w;
     }
 
     [Fact]
-    public void PlikiIPoleceniaZ083SaTakieSame()
+    public void Files_and_commands_from_0_8_3_are_unchanged()
     {
-        TamIZPowrotem("store.json", Json.Default.Magazyn);
-        TamIZPowrotem("rules.json", Json.Default.Zasady);
-        TamIZPowrotem("backup-file.json", Json.Default.Kopia);
-        TamIZPowrotem("backup-entries.json", Json.Default.ListWpisKopii);
-        TamIZPowrotem("worker-request.json", Wiadomosci.Default.Zlecenie);
-        TamIZPowrotem("worker-report.json", Wiadomosci.Default.Meldunek);
-        TamIZPowrotem("service-command.json", JsonUslugi.Default.Rozkaz);
-        TamIZPowrotem("service-reply.json", JsonUslugi.Default.Odpowiedz);
-        TamIZPowrotem("service-state.json", JsonUslugi.Default.ZapisUslugi);
-        WpisUslugi wpis = TamIZPowrotem("service-entry.json", JsonUslugi.Default.WpisUslugi);
-        Assert.Equal(File.ReadAllText(Wzorzec("service-entry.sha256")), wpis.Skrot());
+        RoundTrip("store.json", Json.Default.TunnelStore);
+        RoundTrip("rules.json", Json.Default.SecurityRules);
+        RoundTrip("backup-file.json", Json.Default.TunnelBackup);
+        RoundTrip("backup-entries.json", Json.Default.ListBackupEntry);
+        RoundTrip("worker-request.json", WorkerJson.Default.WorkerRequest);
+        RoundTrip("worker-report.json", WorkerJson.Default.WorkerReport);
+        RoundTrip("service-command.json", ServiceJson.Default.ServiceCommand);
+        RoundTrip("service-reply.json", ServiceJson.Default.ServiceReply);
+        RoundTrip("service-state.json", ServiceJson.Default.ServiceState);
+        ServiceEntry entry = RoundTrip("service-entry.json", ServiceJson.Default.ServiceEntry);
+        Assert.Equal(File.ReadAllText(Sample("service-entry.sha256")), entry.ComputeHash());
     }
 
     [Fact]
-    public void SejfZ083OtwieraSieZeWszystkimiZasadami()
+    public void Vault_from_0_8_3_opens_with_all_its_rules()
     {
-        string dotad = Magazyn.Folder, folder = Directory.CreateTempSubdirectory("wgfrog").FullName;
+        string previous = TunnelStore.Folder, folder = Directory.CreateTempSubdirectory("wgfrog").FullName;
         try
         {
-            Magazyn.Folder = folder;
-            File.Copy(Wzorzec("vault.json"), Magazyn.PlikSejfu);
-            Magazyn m = Magazyn.Wczytaj(s => Assert.Fail(s));
-            Sejf sejf = m.Sejf!;
-            Assert.False(sejf.OtworzHaslem("nie to"));
-            Assert.True(sejf.OtworzHaslem(Haslo));
-            Profil p = Assert.Single(m.Tunele);
-            Assert.Contains("10.249.0.2/32", p.Tekst);
-            Assert.True(p.LaczPrzyStarcie && p.Ulubiony && p.PrzedLogowaniem && !p.TylkoVxlan);
+            TunnelStore.Folder = folder;
+            File.Copy(Sample("vault.json"), TunnelStore.VaultPath);
+            TunnelStore m = TunnelStore.Load(s => Assert.Fail(s));
+            Vault vault = m.Vault!;
+            Assert.False(vault.OpenWithPassword("nie to"));
+            Assert.True(vault.OpenWithPassword(Password));
+            TunnelProfile p = Assert.Single(m.Tunnels);
+            Assert.Contains("10.249.0.2/32", p.ConfigText);
+            Assert.True(p.ConnectAtStart && p.IsFavorite && p.BeforeSignIn && !p.OnlyVxlan);
             Assert.Equal((4790, 1300, 47u), (p.Vxlan!.Port, p.Vxlan.Mtu, p.Vxlan.Vni));
-            Assert.Equal("Biuro", Assert.Single(m.SieciDla(p)).Nazwa);
-            Assert.Equal((Motyw.Ciemny, JezykProgramu.Angielski), (m.Ustawienia.Motyw, m.Ustawienia.Jezyk));
+            Assert.Equal("Biuro", Assert.Single(m.NetworksFor(p)).Name);
+            Assert.Equal((AppTheme.Dark, AppLanguage.English), (m.Settings.Theme, m.Settings.Language));
 
-            Zasady z = sejf.Zasady;
-            Assert.Equal([true, true, false, true, false], z.Chronione);
-            Assert.Equal((17, false, false), (z.BlokujPoMinutach, z.BlokujPoSchowaniu, z.BlokujZWindows));
-            Assert.Equal(Wyjatek.ZawszePytaj, z.WyjatekDla(p.Id));
-            Assert.Equal(WynikPinu.Zly, sejf.SprawdzPin("0000", () => true));
-            Assert.Equal(WynikPinu.Dobry, sejf.SprawdzPin("2580", () => true));
+            SecurityRules z = vault.Rules;
+            Assert.Equal([true, true, false, true, false], z.Protected);
+            Assert.Equal((17, false, false), (z.LockAfterMinutes, z.LockWhenHidden, z.LockWithWindows));
+            Assert.Equal(ProtectionOverride.AlwaysAsk, z.OverrideFor(p.Id));
+            Assert.Equal(PinResult.Wrong, vault.CheckPin("0000", () => true));
+            Assert.Equal(PinResult.Correct, vault.CheckPin("2580", () => true));
         }
         finally
         {
-            Magazyn.Folder = dotad;
+            TunnelStore.Folder = previous;
             Directory.Delete(folder, true);
         }
     }
 
     [Fact]
-    public void KopiaZ083DajeSieOdczytac()
+    public void Backup_from_0_8_3_can_be_read()
     {
-        Kopia k = Kopia.Otworz(Wzorzec("backup.bin"));
-        Assert.Null(k.Odszyfruj("nie to"));
-        WpisKopii w = Assert.Single(k.Odszyfruj(Haslo)!);
-        Assert.Equal(("Dom", "LAN", "wg7"), (w.Nazwa, w.Most, w.InterfejsWg));
-        Assert.Contains("10.249.0.2/32", w.Tekst);
-        Assert.Equal("biuro", Assert.Single(w.ZaufaneSieci).Wifi);
+        TunnelBackup k = TunnelBackup.Open(Sample("backup.bin"));
+        Assert.Null(k.Decrypt("nie to"));
+        BackupEntry w = Assert.Single(k.Decrypt(Password)!);
+        Assert.Equal(("Dom", "LAN", "wg7"), (w.Name, w.Bridge, w.WireGuardInterface));
+        Assert.Contains("10.249.0.2/32", w.ConfigText);
+        Assert.Equal("biuro", Assert.Single(w.TrustedNetworks).Wifi);
     }
 }

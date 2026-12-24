@@ -9,13 +9,13 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>WG-Frog</AssemblyName>
-    <!-- Widoczna nazwa to WG-Frog. Nazwy wewnetrzne (przestrzen nazw, karta VXLAN, ziarno GUID) zostaja, bo zaleza od nich istniejace karty. -->
+    <!-- The visible name is WG-Frog. The internal names (namespace, VXLAN adapter, GUID seed) stay, because existing adapters depend on them. -->
     <RootNamespace>FrogVXLAN</RootNamespace>
     <NeutralLanguage>pl-PL</NeutralLanguage>
     <SatelliteResourceLanguages>pl-PL</SatelliteResourceLanguages>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <!-- Testy maja wlasny projekt, a output to gotowe programy - nic z tego nie wchodzi do kompilacji. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);Testy\**;output\**;projekt-wygladu\**;prywatne\**</DefaultItemExcludes>
+    <!-- The tests have their own project and output holds the built programs; none of it is compiled in. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;output\**;projekt-wygladu\**;prywatne\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -24,9 +24,9 @@
     <Company>Dominik Żabiński</Company>
     <Copyright>© 2026 Dominik Żabiński</Copyright>
     <Description>Klient WireGuard dla Windows z VXLAN-em jako dodatkiem</Description>
-    <Version>0.8.3</Version>
-    <FileVersion>0.8.3.0</FileVersion>
-    <AssemblyVersion>0.8.3.0</AssemblyVersion>
+    <Version>0.9.0</Version>
+    <FileVersion>0.9.0.0</FileVersion>
+    <AssemblyVersion>0.9.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="Exists('app.ico')">
@@ -34,8 +34,8 @@
   </PropertyGroup>
 
   <!--
-    Formaty jezykowe z NLS systemu Windows zamiast ICU. WinPE ma icu.dll bez pelnych danych - z ICU .NET pada przy starcie
-    (kod 0xC0000409). NLS jest w kazdym Windows, polskie daty i liczby zostaja bez zmian.
+    Language formats from Windows NLS instead of ICU. WinPE has an icu.dll without the full data, and with ICU .NET crashes at start
+    (code 0xC0000409). NLS is in every Windows; dates and numbers stay the same.
   -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
@@ -46,15 +46,15 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Pomoc\*.md" WithCulture="false" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Help\*.md" WithCulture="false" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="Autostart\WG-Frog-start.exe" LogicalName="WG-Frog-start.exe" />
-    <EmbeddedResource Include="Grafika\zaba.png" LogicalName="zaba.png" />
-    <EmbeddedResource Include="Grafika\zasobnik\*.png" LogicalName="%(Filename)%(Extension)" />
-    <InternalsVisibleTo Include="FrogVXLAN.Testy" />
+    <EmbeddedResource Include="Graphics\frog.png" LogicalName="frog.png" />
+    <EmbeddedResource Include="Graphics\tray\*.png" LogicalName="%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="FrogVXLAN.Tests" />
   </ItemGroup>
 
-  <!-- Sterownik TAP to osobne pliki obok exe (licencja GPL v2), nie czesc programu. -->
+  <!-- The drivers are separate files next to the exe (TAP: GPL v2), not a part of the program. Installed copies look for them in a folder named "sterownik". -->
   <ItemGroup>
-    <None Include="sterownik\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="driver\**" Link="sterownik\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 </Project>

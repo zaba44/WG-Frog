@@ -4,39 +4,39 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 
-namespace FrogVXLAN.Zabezpieczenia;
+namespace FrogVXLAN.Security;
 
 /// <summary>
-/// Folder z tunelami, ustawieniami i dziennikiem. Zwykle ten sam, z ktorego dziala program. Program uruchomiony po zalogowaniu dziala
-/// z chronionej kopii, a dane ma dalej w folderze uzytkownika. Tam kazdy program moze podlozyc dowiazanie do pliku systemowego,
-/// wiec taka kopia czyta i zapisuje dane bez praw administratora.
+/// The folder with the tunnels, settings and log. Usually the one the program runs from. The program started after sign-in runs
+/// from a protected copy, but its data stays in the user's folder. Any program can plant a link to a system file there,
+/// so that copy reads and writes the data without administrator rights.
 /// </summary>
-internal static unsafe partial class Dane
+internal static unsafe partial class UserData
 {
     public static string Folder { get; private set; } = AppContext.BaseDirectory;
 
-    /// <summary>Dziala chroniona kopia, a folder danych nalezy do uzytkownika.</summary>
-    public static bool Osobno { get; private set; }
+    /// <summary>The protected copy is running, and the data folder belongs to the user.</summary>
+    public static bool IsSeparate { get; private set; }
 
-    private static readonly Lazy<SafeAccessTokenHandle> Token = new(Ograniczony);
+    private static readonly Lazy<SafeAccessTokenHandle> Token = new(RestrictToken);
 
-    public static void Ustaw(string folder) => (Folder, Osobno) = (folder, true);
+    public static void SetFolder(string folder) => (Folder, IsSeparate) = (folder, true);
 
-    public static T Jako<T>(Func<T> praca) => Osobno ? BezPraw(praca) : praca();
-    public static void Jako(Action praca) => Jako(() => { praca(); return 0; });
+    public static T AsUser<T>(Func<T> work) => IsSeparate ? Unprivileged(work) : work();
+    public static void AsUser(Action work) => AsUser(() => { work(); return 0; });
 
-    /// <summary>Z prawami, jakie mialby program uruchomiony bez zgody administratora. Praca musi byc krotka i w tym samym watku.</summary>
-    public static T BezPraw<T>(Func<T> praca) => WindowsIdentity.RunImpersonated(Token.Value, praca);
+    /// <summary>With the rights the program would have if started without administrator consent. The work must be short and stay on the same thread.</summary>
+    public static T Unprivileged<T>(Func<T> work) => WindowsIdentity.RunImpersonated(Token.Value, work);
 
-    /// <summary>Czy zwykly program tego uzytkownika moze tu pisac.</summary>
-    public static bool Zapisywalny(string folder)
+    /// <summary>Whether an ordinary program of this user can write here.</summary>
+    public static bool IsWritable(string folder)
     {
-        string proba = Path.Combine(folder, $"WG-Frog-{Guid.NewGuid():N}.tmp");
+        string attempt = Path.Combine(folder, $"WG-Frog-{Guid.NewGuid():N}.tmp");
         try
         {
-            return BezPraw(() =>
+            return Unprivileged(() =>
             {
-                using (new FileStream(proba, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+                using (new FileStream(attempt, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
                 return true;
             });
         }
@@ -44,35 +44,35 @@ internal static unsafe partial class Dane
     }
 
     /// <summary>
-    /// Kopia wlasnego tokenu bez praw administratora i z poziomem zwyklego programu. Tokenu polaczonego (TokenLinkedToken) Windows nie daje
-    /// w postaci, ktora otwieralaby pliki, chyba ze pyta usluga systemowa.
+    /// A copy of our own token without administrator rights and with the integrity level of an ordinary program. Windows does not provide the linked token
+    /// (TokenLinkedToken) in a form that could open files, unless a system service asks for it.
     /// </summary>
-    private static SafeAccessTokenHandle Ograniczony()
+    private static SafeAccessTokenHandle RestrictToken()
     {
-        const uint kopiuj = 2, czytaj = 8, zmien = 0x80, bezPrawAdministratora = 4;
-        const int wlasciciel = 4, poziom = 25;
-        if (OpenProcessToken(-1, kopiuj | czytaj | zmien, out SafeAccessTokenHandle moj) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-        using (moj)
+        const uint copy = 2, read = 8, adjustDefault = 0x80, disableMaxPrivilege = 4;
+        const int owner = 4, level = 25;
+        if (OpenProcessToken(-1, copy | read | adjustDefault, out SafeAccessTokenHandle mine) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        using (mine)
         {
-            if (CreateRestrictedToken(moj, bezPrawAdministratora, 0, 0, 0, 0, 0, 0, out SafeAccessTokenHandle t) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+            if (CreateRestrictedToken(mine, disableMaxPrivilege, 0, 0, 0, 0, 0, 0, out SafeAccessTokenHandle t) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
             try
             {
-                // Wlascicielem nowych plikow bylaby grupa administratorow, a jej ten token juz nie ma.
-                Wpisz(t, wlasciciel, WindowsIdentity.GetCurrent().User!, 0);
-                Wpisz(t, poziom, new SecurityIdentifier("S-1-16-8192"), 0x20);
+                // The administrators group would own new files, and this token no longer has it.
+                SetInformation(t, owner, WindowsIdentity.GetCurrent().User!, 0);
+                SetInformation(t, level, new SecurityIdentifier("S-1-16-8192"), 0x20);
                 return t;
             }
             catch { t.Dispose(); throw; }
         }
 
-        static void Wpisz(SafeAccessTokenHandle t, int co, SecurityIdentifier sid, uint atrybuty)
+        static void SetInformation(SafeAccessTokenHandle t, int infoClass, SecurityIdentifier sid, uint attributes)
         {
             byte[] b = new byte[sid.BinaryLength];
             sid.GetBinaryForm(b, 0);
             fixed (byte* p = b)
             {
-                var z = new SID_AND_ATTRIBUTES { Sid = (nint)p, Attributes = atrybuty };
-                if (SetTokenInformation(t, co, &z, sizeof(SID_AND_ATTRIBUTES)) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+                var z = new SID_AND_ATTRIBUTES { Sid = (nint)p, Attributes = attributes };
+                if (SetTokenInformation(t, infoClass, &z, sizeof(SID_AND_ATTRIBUTES)) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
             }
         }
     }
@@ -81,9 +81,9 @@ internal static unsafe partial class Dane
     private struct SID_AND_ATTRIBUTES { public nint Sid; public uint Attributes; }
 
     [LibraryImport("advapi32.dll", SetLastError = true)]
-    private static partial int OpenProcessToken(nint proces, uint dostep, out SafeAccessTokenHandle token);
+    private static partial int OpenProcessToken(nint process, uint access, out SafeAccessTokenHandle token);
     [LibraryImport("advapi32.dll", SetLastError = true)]
-    private static partial int CreateRestrictedToken(SafeAccessTokenHandle token, uint flagi, uint n1, nint wylacz, uint n2, nint usun, uint n3, nint ogranicz, out SafeAccessTokenHandle nowy);
+    private static partial int CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint n1, nint turnOff, uint n2, nint remove, uint n3, nint restrict, out SafeAccessTokenHandle fresh);
     [LibraryImport("advapi32.dll", SetLastError = true)]
-    private static partial int SetTokenInformation(SafeAccessTokenHandle token, int klasa, void* dane, int rozmiar);
+    private static partial int SetTokenInformation(SafeAccessTokenHandle token, int classGuid, void* data, int size);
 }

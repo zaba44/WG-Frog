@@ -33,7 +33,7 @@ Sprawdzona jest tylko wersja 64-bitowa dla procesorów Intel i AMD (x64) w Windo
 
 ## Pomoc
 
-Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Pomoc/pomoc.pl.md), [English](Pomoc/pomoc.en.md).
+Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Help/help.pl.md), [English](Help/help.en.md).
 
 ## Pod maską
 
@@ -41,7 +41,7 @@ Kliknij **Pomoc** w programie albo przeczytaj ją tutaj: [Polski](Pomoc/pomoc.pl
 - **VXLAN (warstwa 2):** sterownik karty sieciowej TAP-Windows6 od OpenVPN, podpisany przez Microsoft. Pakowaniem i rozpakowywaniem ramek VXLAN zajmuje się sam program. Sterownik jest potrzebny tylko do VXLAN-u.
 - **MTU:** dobierane samo, jeśli go nie ustawisz. WireGuard dostaje najwyżej 1420, a VXLAN o 50 mniej niż tunel, zwykle 1370.
 
-Oba składniki są w folderze `sterownik`, a ich źródła i licencje opisuje [NOTICE.md](NOTICE.md).
+Oba składniki są w folderze `driver` (w wydaniu nazywa się `sterownik`), a ich źródła i licencje opisuje [NOTICE.md](NOTICE.md).
 
 ## Warto wiedzieć
 

@@ -2,84 +2,84 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
 
-namespace FrogVXLAN.Usluga;
+namespace FrogVXLAN.Service;
 
-/// <summary>Tunel oddany usludze: wszystko, czego potrzebuje, zeby polaczyc go bez uzytkownika.</summary>
-public sealed class WpisUslugi
+/// <summary>A tunnel given to the service: everything needed to connect it without a user.</summary>
+public sealed class ServiceEntry
 {
     [JsonPropertyName("Id")] public Guid Id { get; set; }
-    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
-    [JsonPropertyName("Tekst")] public string Tekst { get; set; } = "";
-    [JsonPropertyName("Vxlan")] public Konfiguracja? Vxlan { get; set; }
-    [JsonPropertyName("TylkoVxlan")] public bool TylkoVxlan { get; set; } = true;
-    [JsonPropertyName("OstatnieAdresy")] public List<string> OstatnieAdresy { get; set; } = [];
-    [JsonPropertyName("CalaSiec")] public List<string> CalaSiec { get; set; } = [];
+    [JsonPropertyName("Nazwa")] public string Name { get; set; } = "";
+    [JsonPropertyName("Tekst")] public string ConfigText { get; set; } = "";
+    [JsonPropertyName("Vxlan")] public VxlanSettings? Vxlan { get; set; }
+    [JsonPropertyName("TylkoVxlan")] public bool OnlyVxlan { get; set; } = true;
+    [JsonPropertyName("OstatnieAdresy")] public List<string> LastAddresses { get; set; } = [];
+    [JsonPropertyName("CalaSiec")] public List<string> WholeNetworks { get; set; } = [];
 
-    /// <summary>W nich tunel ma byc rozlaczony.</summary>
-    [JsonPropertyName("Sieci")] public List<ZaufanaSiec> Sieci { get; set; } = [];
+    /// <summary>The tunnel is supposed to be disconnected in these.</summary>
+    [JsonPropertyName("Sieci")] public List<TrustedNetwork> Networks { get; set; } = [];
 
-    public static WpisUslugi Z(Profil p, List<ZaufanaSiec> sieci) => new() { Sieci = sieci, Id = p.Id, Nazwa = p.Nazwa, Tekst = p.Tekst, Vxlan = p.Vxlan, TylkoVxlan = p.TylkoVxlan, OstatnieAdresy = p.OstatnieAdresy, CalaSiec = p.CalaSiec };
+    public static ServiceEntry From(TunnelProfile p, List<TrustedNetwork> networks) => new() { Networks = networks, Id = p.Id, Name = p.Name, ConfigText = p.ConfigText, Vxlan = p.Vxlan, OnlyVxlan = p.OnlyVxlan, LastAddresses = p.LastAddresses, WholeNetworks = p.WholeNetworks };
 
-    /// <summary>Profil w pamieci uslugi. Konfiguracja jest w nim pod kontem systemu, czyli tym, na ktorym usluga dziala.</summary>
-    public Profil NaProfil() => new() { Id = Id, Nazwa = Nazwa, Tekst = Tekst, Vxlan = Vxlan, TylkoVxlan = TylkoVxlan, OstatnieAdresy = OstatnieAdresy, CalaSiec = CalaSiec };
+    /// <summary>The profile in the service's memory. Its configuration is protected by the system account, the one the service runs on.</summary>
+    public TunnelProfile ToProfile() => new() { Id = Id, Name = Name, ConfigText = ConfigText, Vxlan = Vxlan, OnlyVxlan = OnlyVxlan, LastAddresses = LastAddresses, WholeNetworks = WholeNetworks };
 
-    /// <summary>Po nim okno poznaje, czy usluga ma aktualna wersje tunelu.</summary>
-    public string Skrot() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this, JsonUslugi.Default.WpisUslugi)));
+    /// <summary>Lets the window see whether the service has the current version of the tunnel.</summary>
+    public string ComputeHash() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this, ServiceJson.Default.ServiceEntry)));
 }
 
-/// <summary>Plik uslugi. Reczne rozlaczenie ma przetrwac aktualizacje i awarie uslugi, ale nie nowy start Windows.</summary>
-public sealed class ZapisUslugi
+/// <summary>The service file. A manual disconnect should survive an update or a failure of the service, but not a new start of Windows.</summary>
+public sealed class ServiceState
 {
-    [JsonPropertyName("Tunele")] public List<WpisUslugi> Tunele { get; set; } = [];
-    [JsonPropertyName("Wstrzymane")] public List<Guid> Wstrzymane { get; set; } = [];
-    [JsonPropertyName("StartWindows")] public DateTime StartWindows { get; set; }
-    [JsonPropertyName("Angielski")] public bool Angielski { get; set; }
+    [JsonPropertyName("Tunele")] public List<ServiceEntry> Tunnels { get; set; } = [];
+    [JsonPropertyName("Wstrzymane")] public List<Guid> Paused { get; set; } = [];
+    [JsonPropertyName("StartWindows")] public DateTime WindowsStart { get; set; }
+    [JsonPropertyName("Angielski")] public bool IsEnglish { get; set; }
 }
 
-public sealed class Rozkaz
+public sealed class ServiceCommand
 {
-    public const string Stan = "stan", Ustaw = "ustaw", Usun = "usun", Polacz = "polacz", Rozlacz = "rozlacz";
+    public const string GetState = "stan", Set = "ustaw", Remove = "usun", Connect = "polacz", Disconnect = "rozlacz";
 
-    [JsonPropertyName("Co")] public string Co { get; set; } = "";
+    [JsonPropertyName("Co")] public string Action { get; set; } = "";
     [JsonPropertyName("Id")] public Guid Id { get; set; }
-    [JsonPropertyName("Wpis")] public WpisUslugi? Wpis { get; set; }
-    [JsonPropertyName("Zlecenie")] public Zlecenie? Zlecenie { get; set; }
-    [JsonPropertyName("Sila")] public bool Sila { get; set; }
+    [JsonPropertyName("Wpis")] public ServiceEntry? Entry { get; set; }
+    [JsonPropertyName("Zlecenie")] public WorkerRequest? Request { get; set; }
+    [JsonPropertyName("Sila")] public bool Force { get; set; }
 
-    /// <summary>Jezyk okna. Null = okno sprzed 0.8.</summary>
-    [JsonPropertyName("Angielski")] public bool? Angielski { get; set; }
+    /// <summary>The window's language. Null = a window older than 0.8.</summary>
+    [JsonPropertyName("Angielski")] public bool? IsEnglish { get; set; }
 
-    /// <summary>Numer ostatniej linii dziennika, ktora okno juz ma.</summary>
-    [JsonPropertyName("PoLinii")] public long PoLinii { get; set; }
+    /// <summary>The number of the last log line the window already has.</summary>
+    [JsonPropertyName("PoLinii")] public long AfterLine { get; set; }
 }
 
-public sealed class Odpowiedz
+public sealed class ServiceReply
 {
-    [JsonPropertyName("Blad")] public string? Blad { get; set; }
-    [JsonPropertyName("Tunele")] public List<StanWUsludze> Tunele { get; set; } = [];
-    [JsonPropertyName("Dziennik")] public List<string> Dziennik { get; set; } = [];
-    [JsonPropertyName("NumerLinii")] public long NumerLinii { get; set; }
+    [JsonPropertyName("Blad")] public string? Error { get; set; }
+    [JsonPropertyName("Tunele")] public List<ServiceTunnelState> Tunnels { get; set; } = [];
+    [JsonPropertyName("Dziennik")] public List<string> Log { get; set; } = [];
+    [JsonPropertyName("NumerLinii")] public long LineNumber { get; set; }
 }
 
-public sealed class StanWUsludze
+public sealed class ServiceTunnelState
 {
     [JsonPropertyName("Id")] public Guid Id { get; set; }
-    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
-    [JsonPropertyName("Skrot")] public string Skrot { get; set; } = "";
-    [JsonPropertyName("Faza")] public Faza Faza { get; set; }
-    [JsonPropertyName("Ponownie")] public bool Ponownie { get; set; }
-    [JsonPropertyName("Blad")] public string Blad { get; set; } = "";
-    [JsonPropertyName("OdUtc")] public DateTime? OdUtc { get; set; }
-    [JsonPropertyName("Stan")] public StanTunelu? Stan { get; set; }
-    [JsonPropertyName("Trasy")] public List<string> Trasy { get; set; } = [];
+    [JsonPropertyName("Nazwa")] public string Name { get; set; } = "";
+    [JsonPropertyName("Skrot")] public string Hash { get; set; } = "";
+    [JsonPropertyName("Faza")] public TunnelPhase Phase { get; set; }
+    [JsonPropertyName("Ponownie")] public bool Reconnecting { get; set; }
+    [JsonPropertyName("Blad")] public string Error { get; set; } = "";
+    [JsonPropertyName("OdUtc")] public DateTime? SinceUtc { get; set; }
+    [JsonPropertyName("Stan")] public TunnelStatus? Status { get; set; }
+    [JsonPropertyName("Trasy")] public List<string> Routes { get; set; } = [];
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(Rozkaz))]
-[JsonSerializable(typeof(Odpowiedz))]
-[JsonSerializable(typeof(WpisUslugi))]
-[JsonSerializable(typeof(ZapisUslugi))]
-internal sealed partial class JsonUslugi : JsonSerializerContext;
+[JsonSerializable(typeof(ServiceCommand))]
+[JsonSerializable(typeof(ServiceReply))]
+[JsonSerializable(typeof(ServiceEntry))]
+[JsonSerializable(typeof(ServiceState))]
+internal sealed partial class ServiceJson : JsonSerializerContext;

@@ -4,199 +4,199 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace FrogVXLAN.Zabezpieczenia;
+namespace FrogVXLAN.Security;
 
-/// <summary>Co mozna ochronic PIN-em albo haslem.</summary>
-public enum Czynnosc { Okno, Klucze, Zmiany, Laczenie, Rozlaczanie }
+/// <summary>What can be protected with a PIN or password.</summary>
+public enum ProtectedAction { Window, Keys, Changes, Connecting, Disconnecting }
 
-/// <summary>Wlasna zasada tunelu dla laczenia i rozlaczania.</summary>
-public enum Wyjatek { JakWUstawieniach, ZawszePytaj, NiePytaj }
+/// <summary>A tunnel's own rule for connecting and disconnecting.</summary>
+public enum ProtectionOverride { AsInSettings, AlwaysAsk, NeverAsk }
 
-public enum WynikPinu { Dobry, Zly, Wyczerpany, BezZapisu }
+public enum PinResult { Correct, Wrong, Exhausted, NotSaved }
 
-/// <summary>Zasady, PIN i licznik prob. W pliku leza zaszyfrowane kluczem sejfu, wiec ich podmiana w notatniku nic nie daje.</summary>
-public sealed class Zasady
+/// <summary>The rules, the PIN and the attempt counter. In the file they are encrypted with the vault key, so replacing them in Notepad achieves nothing.</summary>
+public sealed class SecurityRules
 {
-    [JsonPropertyName("Chronione")] public bool[] Chronione { get; set; } = new bool[5];
-    [JsonPropertyName("BlokujPoMinutach")] public int BlokujPoMinutach { get; set; } = 5;
-    [JsonPropertyName("BlokujPoSchowaniu")] public bool BlokujPoSchowaniu { get; set; } = true;
-    [JsonPropertyName("BlokujZWindows")] public bool BlokujZWindows { get; set; } = true;
-    [JsonPropertyName("Wyjatki")] public Dictionary<Guid, Wyjatek> Wyjatki { get; set; } = [];
-    [JsonPropertyName("PinSol")] public byte[] PinSol { get; set; } = [];
-    [JsonPropertyName("PinSkrot")] public byte[] PinSkrot { get; set; } = [];
-    [JsonPropertyName("ZleProby")] public int ZleProby { get; set; }
+    [JsonPropertyName("Chronione")] public bool[] Protected { get; set; } = new bool[5];
+    [JsonPropertyName("BlokujPoMinutach")] public int LockAfterMinutes { get; set; } = 5;
+    [JsonPropertyName("BlokujPoSchowaniu")] public bool LockWhenHidden { get; set; } = true;
+    [JsonPropertyName("BlokujZWindows")] public bool LockWithWindows { get; set; } = true;
+    [JsonPropertyName("Wyjatki")] public Dictionary<Guid, ProtectionOverride> Overrides { get; set; } = [];
+    [JsonPropertyName("PinSol")] public byte[] PinSalt { get; set; } = [];
+    [JsonPropertyName("PinSkrot")] public byte[] PinHash { get; set; } = [];
+    [JsonPropertyName("ZleProby")] public int FailedAttempts { get; set; }
 
-    [JsonIgnore] public bool MaPin => PinSkrot.Length > 0;
-    public bool Chroni(Czynnosc c) => Chronione[(int)c];
-    public Wyjatek WyjatekDla(Guid tunel) => Wyjatki.GetValueOrDefault(tunel);
-    [JsonIgnore] public bool Cokolwiek => Chronione.Any(x => x) || Wyjatki.ContainsValue(Wyjatek.ZawszePytaj);
+    [JsonIgnore] public bool HasPin => PinHash.Length > 0;
+    public bool Protects(ProtectedAction c) => Protected[(int)c];
+    public ProtectionOverride OverrideFor(Guid tunnel) => Overrides.GetValueOrDefault(tunnel);
+    [JsonIgnore] public bool AnythingProtected => Protected.Any(x => x) || Overrides.ContainsValue(ProtectionOverride.AlwaysAsk);
 }
 
-/// <summary>Sejf jest, ale nikt nie podal jeszcze hasla.</summary>
-public sealed class SejfZamkniety() : CryptographicException(T("Najpierw podaj hasło główne.", "Enter the master password first."));
+/// <summary>There is a vault, but nobody has entered the password yet.</summary>
+public sealed class VaultLockedException() : CryptographicException(T("Najpierw podaj hasło główne.", "Enter the master password first."));
 
-/// <summary>AES-GCM: losowy numer (12 B), znacznik (16 B), tresc. Znacznik obejmuje tez opis, wiec danych nie da sie przelozyc w inne miejsce pliku.</summary>
-internal static class Szyfr
+/// <summary>AES-GCM: a random nonce (12 B), the tag (16 B), the content. The tag also covers the label, so data cannot be moved to another place in the file.</summary>
+internal static class Cipher
 {
-    public const int DlugoscKlucza = 32, DlugoscSoli = 16, Iteracje = 600_000, NajwiecejIteracji = 10_000_000;
-    private const int Numer = 12, Znacznik = 16;
+    public const int KeyLength = 32, SaltLength = 16, Iterations = 600_000, MaxIterations = 10_000_000;
+    private const int NonceLength = 12, TagLength = 16;
 
-    public static byte[] Szyfruj(byte[] klucz, byte[] tresc, string opis)
+    public static byte[] Encrypt(byte[] key, byte[] content, string description)
     {
-        var w = new byte[Numer + Znacznik + tresc.Length];
-        RandomNumberGenerator.Fill(w.AsSpan(0, Numer));
-        using var a = new AesGcm(klucz, Znacznik);
-        a.Encrypt(w.AsSpan(0, Numer), tresc, w.AsSpan(Numer + Znacznik), w.AsSpan(Numer, Znacznik), Encoding.UTF8.GetBytes(opis));
+        var w = new byte[NonceLength + TagLength + content.Length];
+        RandomNumberGenerator.Fill(w.AsSpan(0, NonceLength));
+        using var a = new AesGcm(key, TagLength);
+        a.Encrypt(w.AsSpan(0, NonceLength), content, w.AsSpan(NonceLength + TagLength), w.AsSpan(NonceLength, TagLength), Encoding.UTF8.GetBytes(description));
         return w;
     }
 
-    /// <summary>Zly klucz albo zmienione dane to CryptographicException.</summary>
-    public static byte[] Odszyfruj(byte[] klucz, byte[] dane, string opis)
+    /// <summary>A wrong key or changed data gives a CryptographicException.</summary>
+    public static byte[] Decrypt(byte[] key, byte[] data, string description)
     {
-        if (dane.Length < Numer + Znacznik) throw new CryptographicException(T("Dane są uszkodzone.", "The data is damaged."));
-        var tresc = new byte[dane.Length - Numer - Znacznik];
-        using var a = new AesGcm(klucz, Znacznik);
-        a.Decrypt(dane.AsSpan(0, Numer), dane.AsSpan(Numer + Znacznik), dane.AsSpan(Numer, Znacznik), tresc, Encoding.UTF8.GetBytes(opis));
-        return tresc;
+        if (data.Length < NonceLength + TagLength) throw new CryptographicException(T("Dane są uszkodzone.", "The data is damaged."));
+        var content = new byte[data.Length - NonceLength - TagLength];
+        using var a = new AesGcm(key, TagLength);
+        a.Decrypt(data.AsSpan(0, NonceLength), data.AsSpan(NonceLength + TagLength), data.AsSpan(NonceLength, TagLength), content, Encoding.UTF8.GetBytes(description));
+        return content;
     }
 
-    /// <summary>Ten sam napis wpisany na innym komputerze moze miec polskie litery zlozone inaczej, stad FormC.</summary>
-    public static byte[] ZHasla(string haslo, byte[] sol, int iteracje)
+    /// <summary>The same text typed on another computer may have its Polish letters composed differently, hence FormC.</summary>
+    public static byte[] KeyFromPassword(string password, byte[] salt, int iterations)
     {
-        if (iteracje is < 1 or > NajwiecejIteracji) throw new CryptographicException(T("Dane są uszkodzone.", "The data is damaged."));
-        return Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(haslo.Normalize(NormalizationForm.FormC)), sol, iteracje, HashAlgorithmName.SHA256, DlugoscKlucza);
+        if (iterations is < 1 or > MaxIterations) throw new CryptographicException(T("Dane są uszkodzone.", "The data is damaged."));
+        return Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password.Normalize(NormalizationForm.FormC)), salt, iterations, HashAlgorithmName.SHA256, KeyLength);
     }
 }
 
 /// <summary>
-/// Losowy klucz szyfruje tunele i zasady. Sam lezy w pliku w dwoch kopertach: pod haslem glownym (przenosi tunele na inny komputer)
-/// i pod kontem Windows (zeby na co dzien o nic nie pytac). Bez drugiej koperty po kazdym starcie trzeba podac haslo.
+/// A random key encrypts the tunnels and the rules. The key itself is in the file in two envelopes: under the master password (which moves the tunnels to
+/// another computer) and under the Windows account (so that nothing is asked every day). Without the second one the password is needed after every start.
 /// </summary>
-public sealed class Sejf
+public sealed class Vault
 {
-    private const string OpisKlucza = "wg-frog/klucz/1", OpisZasad = "wg-frog/zasady/1", Przedrostek = "2:";
-    private const int IteracjePinu = 100_000;
-    private static readonly byte[] Ziarno = "WG-Frog sejf"u8.ToArray();
+    private const string KeyLabel = "wg-frog/klucz/1", RulesLabel = "wg-frog/zasady/1", Marker = "2:";
+    private const int PinIterations = 100_000;
+    private static readonly byte[] Entropy = "WG-Frog sejf"u8.ToArray();
 
-    [JsonPropertyName("sol")] public byte[] Sol { get; set => field = value ?? []; } = [];
-    [JsonPropertyName("iteracje")] public int Iteracje { get; set; }
-    [JsonPropertyName("podHaslem")] public byte[] PodHaslem { get; set => field = value ?? []; } = [];
-    /// <summary>Null pomijamy przy zapisie, bo tablica null zapisalaby sie jako pusta, czyli jak koperta z innego komputera.</summary>
-    [JsonPropertyName("podKontem"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? PodKontem { get; set; }
-    [JsonPropertyName("zasady")] public byte[] ZasadyZaszyfrowane { get; set => field = value ?? []; } = [];
+    [JsonPropertyName("sol")] public byte[] Salt { get; set => field = value ?? []; } = [];
+    [JsonPropertyName("iteracje")] public int Iterations { get; set; }
+    [JsonPropertyName("podHaslem")] public byte[] UnderPassword { get; set => field = value ?? []; } = [];
+    /// <summary>Null is skipped on saving, because a null array would be saved as empty, which looks like an envelope from another computer.</summary>
+    [JsonPropertyName("podKontem"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? UnderAccount { get; set; }
+    [JsonPropertyName("zasady")] public byte[] EncryptedRules { get; set => field = value ?? []; } = [];
 
-    private byte[]? _klucz;
+    private byte[]? _key;
 
-    [JsonIgnore] public bool Otwarty => _klucz != null;
+    [JsonIgnore] public bool IsOpen => _key != null;
 
-    /// <summary>Plik przyniesiony z innego komputera albo konta Windows.</summary>
-    [JsonIgnore] public bool Obcy { get; private set; }
-    [JsonIgnore] public bool HasloPoStarcie => PodKontem == null;
-    [JsonIgnore] public Zasady Zasady { get; private set; } = new() { Chronione = [true, true, true, true, true] };   // do otwarcia sejfu nie wiemy, co wolno
+    /// <summary>The file was brought from another computer or Windows account.</summary>
+    [JsonIgnore] public bool IsForeign { get; private set; }
+    [JsonIgnore] public bool AsksPasswordAtStart => UnderAccount == null;
+    [JsonIgnore] public SecurityRules Rules { get; private set; } = new() { Protected = [true, true, true, true, true] };   // until the vault opens we do not know what is allowed
 
-    // Do testow: "inny komputer" to konto, ktore nie umie otworzyc koperty.
-    internal static Func<byte[], byte[]> ChronKontem = k => ProtectedData.Protect(k, Ziarno, DataProtectionScope.CurrentUser);
-    internal static Func<byte[], byte[]> OtworzKoperteKonta = k => ProtectedData.Unprotect(k, Ziarno, DataProtectionScope.CurrentUser);
+    // For tests: "another computer" is an account that cannot open the envelope.
+    internal static Func<byte[], byte[]> ProtectWithAccount = k => ProtectedData.Protect(k, Entropy, DataProtectionScope.CurrentUser);
+    internal static Func<byte[], byte[]> OpenAccountEnvelope = k => ProtectedData.Unprotect(k, Entropy, DataProtectionScope.CurrentUser);
 
-    public static Sejf Nowy(string haslo, Zasady zasady, bool hasloPoStarcie, int iteracje = Szyfr.Iteracje)
+    public static Vault CreateNew(string password, SecurityRules rules, bool passwordAtStart, int iterations = Cipher.Iterations)
     {
-        var s = new Sejf { _klucz = RandomNumberGenerator.GetBytes(Szyfr.DlugoscKlucza), Sol = RandomNumberGenerator.GetBytes(Szyfr.DlugoscSoli), Iteracje = iteracje, Zasady = zasady };
-        s.PodHaslem = Szyfr.Szyfruj(Szyfr.ZHasla(haslo, s.Sol, iteracje), s._klucz, OpisKlucza);
-        s.UstawHasloPoStarcie(hasloPoStarcie);
-        s.UtrwalZasady();
+        var s = new Vault { _key = RandomNumberGenerator.GetBytes(Cipher.KeyLength), Salt = RandomNumberGenerator.GetBytes(Cipher.SaltLength), Iterations = iterations, Rules = rules };
+        s.UnderPassword = Cipher.Encrypt(Cipher.KeyFromPassword(password, s.Salt, iterations), s._key, KeyLabel);
+        s.SetPasswordAtStart(passwordAtStart);
+        s.StoreRules();
         return s;
     }
 
-    public void UstawHasloPoStarcie(bool wymagaj) => PodKontem = wymagaj ? null : ChronKontem(_klucz ?? throw new SejfZamkniety());
+    public void SetPasswordAtStart(bool require) => UnderAccount = require ? null : ProtectWithAccount(_key ?? throw new VaultLockedException());
 
-    /// <summary>Po wczytaniu pliku: bez pytania, jesli to to samo konto Windows.</summary>
-    public void OtworzKontem()
+    /// <summary>After loading the file: no questions, if it is the same Windows account.</summary>
+    public void OpenWithAccount()
     {
-        if (PodKontem == null) return;
-        try { Przyjmij(OtworzKoperteKonta(PodKontem)); }
-        catch (CryptographicException) { Obcy = true; }
+        if (UnderAccount == null) return;
+        try { Accept(OpenAccountEnvelope(UnderAccount)); }
+        catch (CryptographicException) { IsForeign = true; }
     }
 
-    /// <summary>Sprawdza haslo, a zamkniety sejf przy okazji otwiera. Na obcym komputerze zaklada nowa koperte konta - plik trzeba potem zapisac.</summary>
-    public bool OtworzHaslem(string haslo)
+    /// <summary>Checks the password and opens the vault if it is closed. On another computer it creates a new account envelope; the file must be saved afterwards.</summary>
+    public bool OpenWithPassword(string password)
     {
         byte[] k;
-        try { k = Szyfr.Odszyfruj(Szyfr.ZHasla(haslo, Sol, Iteracje), PodHaslem, OpisKlucza); }
+        try { k = Cipher.Decrypt(Cipher.KeyFromPassword(password, Salt, Iterations), UnderPassword, KeyLabel); }
         catch (CryptographicException) { return false; }
-        // Podmieniona w pliku koperta otwiera sie swoim haslem, ale kryje inny klucz. Nie moze odblokowac otwartego sejfu.
-        if (_klucz != null && !CryptographicOperations.FixedTimeEquals(k, _klucz)) return false;
-        if (_klucz == null) Przyjmij(k);
-        if (Obcy)
+        // An envelope replaced in the file opens with its own password but hides a different key. It must not unlock an open vault.
+        if (_key != null && !CryptographicOperations.FixedTimeEquals(k, _key)) return false;
+        if (_key == null) Accept(k);
+        if (IsForeign)
         {
-            PodKontem = ChronKontem(k);
-            Obcy = false;
+            UnderAccount = ProtectWithAccount(k);
+            IsForeign = false;
         }
-        if (Zasady.ZleProby > 0)
+        if (Rules.FailedAttempts > 0)
         {
-            Zasady.ZleProby = 0;
-            UtrwalZasady();
+            Rules.FailedAttempts = 0;
+            StoreRules();
         }
         return true;
     }
 
-    private void Przyjmij(byte[] klucz)
+    private void Accept(byte[] key)
     {
-        Zasady z;
-        try { z = JsonSerializer.Deserialize(Szyfr.Odszyfruj(klucz, ZasadyZaszyfrowane, OpisZasad), Json.Default.Zasady)!; }
+        SecurityRules z;
+        try { z = JsonSerializer.Deserialize(Cipher.Decrypt(key, EncryptedRules, RulesLabel), Json.Default.SecurityRules)!; }
         catch (Exception e) when (e is CryptographicException or JsonException)
         {
-            z = Zasady;   // ktos zmienil zasady w pliku: chronione zostaje wszystko, a PIN nie dziala
+            z = Rules;   // someone changed the rules in the file: everything stays protected and the PIN does not work
         }
-        (_klucz, Zasady) = (klucz, z);
+        (_key, Rules) = (key, z);
     }
 
-    /// <summary>Po kazdej zmianie zasad. Plik zapisuje Magazyn.</summary>
-    public void UtrwalZasady() => ZasadyZaszyfrowane = Szyfr.Szyfruj(_klucz ?? throw new SejfZamkniety(), JsonSerializer.SerializeToUtf8Bytes(Zasady, Json.Default.Zasady), OpisZasad);
+    /// <summary>After every change of the rules. TunnelStore saves the file.</summary>
+    public void StoreRules() => EncryptedRules = Cipher.Encrypt(_key ?? throw new VaultLockedException(), JsonSerializer.SerializeToUtf8Bytes(Rules, Json.Default.SecurityRules), RulesLabel);
 
-    public string Szyfruj(string tekst, Guid tunel) =>
-        Przedrostek + Convert.ToBase64String(Szyfr.Szyfruj(_klucz ?? throw new SejfZamkniety(), Encoding.UTF8.GetBytes(tekst), "wg-frog/tunel/" + tunel));
+    public string Encrypt(string text, Guid tunnel) =>
+        Marker + Convert.ToBase64String(Cipher.Encrypt(_key ?? throw new VaultLockedException(), Encoding.UTF8.GetBytes(text), "wg-frog/tunel/" + tunnel));
 
-    public string Odszyfruj(string dane, Guid tunel) =>
-        Encoding.UTF8.GetString(Szyfr.Odszyfruj(_klucz ?? throw new SejfZamkniety(), Convert.FromBase64String(dane[Przedrostek.Length..]), "wg-frog/tunel/" + tunel));
+    public string Decrypt(string data, Guid tunnel) =>
+        Encoding.UTF8.GetString(Cipher.Decrypt(_key ?? throw new VaultLockedException(), Convert.FromBase64String(data[Marker.Length..]), "wg-frog/tunel/" + tunnel));
 
-    public static bool ToDaneSejfu(string dane) => dane.StartsWith(Przedrostek, StringComparison.Ordinal);
+    public static bool IsVaultData(string data) => data.StartsWith(Marker, StringComparison.Ordinal);
 
-    // PIN nie jest kluczem, tylko szybkim odblokowaniem programu, ktory klucz juz ma.
+    // The PIN is not a key, only a quick unlock of a program that already has the key.
 
-    public const int NajwiecejProb = 5;
-    [JsonPropertyName("PinDziala")] public bool PinDziala => Otwarty && Zasady.MaPin && Zasady.ZleProby < NajwiecejProb;
-    [JsonPropertyName("ZostaloProb")] public int ZostaloProb => Math.Max(0, NajwiecejProb - Zasady.ZleProby);
+    public const int MaxAttempts = 5;
+    [JsonPropertyName("PinDziala")] public bool PinWorks => IsOpen && Rules.HasPin && Rules.FailedAttempts < MaxAttempts;
+    [JsonPropertyName("ZostaloProb")] public int AttemptsLeft => Math.Max(0, MaxAttempts - Rules.FailedAttempts);
 
-    public static string? SprawdzNowyPin(string pin) => pin.Length is < 4 or > 8 || !pin.All(char.IsAsciiDigit) ? T("PIN musi mieć od 4 do 8 cyfr.", "The PIN must have 4 to 8 digits.") : null;
-    public static string? SprawdzNoweHaslo(string haslo) => haslo.Length < 8 ? T("Hasło musi mieć co najmniej 8 znaków.", "The password must have at least 8 characters.") : null;
+    public static string? ValidateNewPin(string pin) => pin.Length is < 4 or > 8 || !pin.All(char.IsAsciiDigit) ? T("PIN musi mieć od 4 do 8 cyfr.", "The PIN must have 4 to 8 digits.") : null;
+    public static string? ValidateNewPassword(string password) => password.Length < 8 ? T("Hasło musi mieć co najmniej 8 znaków.", "The password must have at least 8 characters.") : null;
 
-    /// <param name="pin">Null = usun PIN.</param>
-    public void UstawPin(string? pin)
+    /// <param name="pin">Null = remove the PIN.</param>
+    public void SetPin(string? pin)
     {
-        Zasady.PinSol = pin == null ? [] : RandomNumberGenerator.GetBytes(Szyfr.DlugoscSoli);
-        Zasady.PinSkrot = pin == null ? [] : Szyfr.ZHasla(pin, Zasady.PinSol, IteracjePinu);
-        Zasady.ZleProby = 0;
-        UtrwalZasady();
+        Rules.PinSalt = pin == null ? [] : RandomNumberGenerator.GetBytes(Cipher.SaltLength);
+        Rules.PinHash = pin == null ? [] : Cipher.KeyFromPassword(pin, Rules.PinSalt, PinIterations);
+        Rules.FailedAttempts = 0;
+        StoreRules();
     }
 
-    /// <param name="zapisz">Zapis pliku. Proba liczy sie przed sprawdzeniem, zeby zabicie programu jej nie cofnelo.
-    /// False = zapis sie nie udal, wiec licznika nie ma i PIN-u nie sprawdzamy.</param>
-    public WynikPinu SprawdzPin(string pin, Func<bool> zapisz)
+    /// <param name="save">Saves the file. The attempt is counted before the check, so that killing the program does not undo it.
+    /// False = saving failed, so there is no counter and the PIN is not checked.</param>
+    public PinResult CheckPin(string pin, Func<bool> save)
     {
-        if (!PinDziala) return WynikPinu.Wyczerpany;
-        Zasady.ZleProby++;
-        UtrwalZasady();
-        if (!zapisz())
+        if (!PinWorks) return PinResult.Exhausted;
+        Rules.FailedAttempts++;
+        StoreRules();
+        if (!save())
         {
-            Zasady.ZleProby--;
-            UtrwalZasady();
-            return WynikPinu.BezZapisu;
+            Rules.FailedAttempts--;
+            StoreRules();
+            return PinResult.NotSaved;
         }
-        if (!CryptographicOperations.FixedTimeEquals(Szyfr.ZHasla(pin, Zasady.PinSol, IteracjePinu), Zasady.PinSkrot))
-            return Zasady.ZleProby >= NajwiecejProb ? WynikPinu.Wyczerpany : WynikPinu.Zly;
-        Zasady.ZleProby = 0;
-        UtrwalZasady();
-        zapisz();
-        return WynikPinu.Dobry;
+        if (!CryptographicOperations.FixedTimeEquals(Cipher.KeyFromPassword(pin, Rules.PinSalt, PinIterations), Rules.PinHash))
+            return Rules.FailedAttempts >= MaxAttempts ? PinResult.Exhausted : PinResult.Wrong;
+        Rules.FailedAttempts = 0;
+        StoreRules();
+        save();
+        return PinResult.Correct;
     }
 }

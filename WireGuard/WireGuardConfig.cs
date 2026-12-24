@@ -5,175 +5,175 @@ using System.Net.Sockets;
 
 namespace FrogVXLAN.WireGuard;
 
-/// <summary>Adres tunelu razem z maska, np. 10.8.0.5/24. Sam adres zostaje z bitami hosta.</summary>
-public sealed record AdresTunelu(IPAddress Adres, int Prefiks)
+/// <summary>A tunnel address with its mask, for example 10.8.0.5/24. The address keeps its host bits.</summary>
+public sealed record TunnelAddress(IPAddress Address, int PrefixLength)
 {
-    public IPNetwork Siec => Sieci.Utworz(Adres, Prefiks);
-    public override string ToString() => $"{Adres}/{Prefiks}";
+    public IPNetwork Network => IpNetworks.Create(Address, PrefixLength);
+    public override string ToString() => $"{Address}/{PrefixLength}";
 }
 
-public sealed class Wezel
+public sealed class Peer
 {
-    public byte[] KluczPubliczny = [];
-    public byte[]? KluczWspolny;
+    public byte[] PublicKey = [];
+    public byte[]? PresharedKey;
     public List<IPNetwork> AllowedIPs { get; } = [];
     public string Host = "";
     public int Port;
     public int Keepalive;
 }
 
-/// <summary>Plik klienta WireGuard (wg-quick). Polecenia PostUp itp. nigdy nie sa wykonywane.</summary>
-public sealed class KonfiguracjaWg
+/// <summary>A WireGuard client file (wg-quick). PostUp and similar commands are never executed.</summary>
+public sealed class WireGuardConfig
 {
-    public byte[] KluczPrywatny { get; private set; } = [];
-    public int PortLokalny { get; private set; }
+    public byte[] PrivateKey { get; private set; } = [];
+    public int ListenPort { get; private set; }
     public int Mtu { get; private set; }
-    public bool BezTras { get; private set; }
-    public List<AdresTunelu> Adresy { get; } = [];
+    public bool NoRoutes { get; private set; }
+    public List<TunnelAddress> Addresses { get; } = [];
     public List<IPAddress> Dns { get; } = [];
-    public List<string> DomenyDns { get; } = [];
-    public List<Wezel> Wezly { get; } = [];
-    public List<string> Uwagi { get; } = [];
+    public List<string> DnsDomains { get; } = [];
+    public List<Peer> Peers { get; } = [];
+    public List<string> Notes { get; } = [];
 
-    public List<IPNetwork> Trasy => [.. Wezly.SelectMany(w => w.AllowedIPs).Distinct()];
+    public List<IPNetwork> Routes => [.. Peers.SelectMany(w => w.AllowedIPs).Distinct()];
 
-    /// <summary>Rzuca FormatException z opisem po polsku. Opis nie zawiera kluczy.</summary>
-    public static KonfiguracjaWg Parsuj(string tekst)
+    /// <summary>Throws FormatException with a description for the user. The description contains no keys.</summary>
+    public static WireGuardConfig Parse(string text)
     {
-        var k = new KonfiguracjaWg();
-        Wezel? w = null;
-        string sekcja = "";
-        int nr = 0;
-        foreach (string surowa in tekst.Split('\n'))
+        var k = new WireGuardConfig();
+        Peer? w = null;
+        string section = "";
+        int lineNo = 0;
+        foreach (string raw in text.Split('\n'))
         {
-            nr++;
-            string linia = surowa.Split('#')[0].Trim().Trim('﻿').Trim();
-            if (linia.Length == 0) continue;
-            if (linia.StartsWith('['))
+            lineNo++;
+            string line = raw.Split('#')[0].Trim().Trim('﻿').Trim();
+            if (line.Length == 0) continue;
+            if (line.StartsWith('['))
             {
-                sekcja = linia.ToLowerInvariant();
-                if (sekcja == "[peer]") k.Wezly.Add(w = new Wezel());
-                else if (sekcja != "[interface]") throw Blad(nr, T($"nieznana sekcja {linia}", $"unknown section {linia}"));
+                section = line.ToLowerInvariant();
+                if (section == "[peer]") k.Peers.Add(w = new Peer());
+                else if (section != "[interface]") throw Failure(lineNo, T($"nieznana sekcja {line}", $"unknown section {line}"));
                 continue;
             }
-            int rowna = linia.IndexOf('=');
-            if (rowna <= 0) throw Blad(nr, T("brakuje znaku =", "missing = sign"));
-            string nazwa = linia[..rowna].Trim(), wartosc = linia[(rowna + 1)..].Trim();
-            string klucz = nazwa.ToLowerInvariant();
-            if (sekcja == "[interface]")
+            int equals = line.IndexOf('=');
+            if (equals <= 0) throw Failure(lineNo, T("brakuje znaku =", "missing = sign"));
+            string name = line[..equals].Trim(), value = line[(equals + 1)..].Trim();
+            string key = name.ToLowerInvariant();
+            if (section == "[interface]")
             {
-                switch (klucz)
+                switch (key)
                 {
-                    case "privatekey": k.KluczPrywatny = Klucz(wartosc, nr, nazwa); break;
-                    case "listenport": k.PortLokalny = Liczba(wartosc, 0, 65535, nr, nazwa); break;
-                    case "mtu": k.Mtu = Liczba(wartosc, 576, 9000, nr, nazwa); break;
-                    case "address": foreach (string a in Lista(wartosc)) k.Adresy.Add(Adres(a, nr)); break;
+                    case "privatekey": k.PrivateKey = ParseKey(value, lineNo, name); break;
+                    case "listenport": k.ListenPort = ParseNumber(value, 0, 65535, lineNo, name); break;
+                    case "mtu": k.Mtu = ParseNumber(value, 576, 9000, lineNo, name); break;
+                    case "address": foreach (string a in SplitList(value)) k.Addresses.Add(ParseAddress(a, lineNo)); break;
                     case "dns":
-                        foreach (string d in Lista(wartosc))
-                            if (IPAddress.TryParse(d, out IPAddress? ip)) k.Dns.Add(ip); else k.DomenyDns.Add(d);
+                        foreach (string d in SplitList(value))
+                            if (IPAddress.TryParse(d, out IPAddress? ip)) k.Dns.Add(ip); else k.DnsDomains.Add(d);
                         break;
-                    case "table": k.BezTras = wartosc.Equals("off", StringComparison.OrdinalIgnoreCase); break;
+                    case "table": k.NoRoutes = value.Equals("off", StringComparison.OrdinalIgnoreCase); break;
                     case "preup" or "postup" or "predown" or "postdown":
-                        k.Uwagi.Add(T($"Pominięto {nazwa}: program nie uruchamia poleceń z konfiguracji.", $"Skipped {nazwa}: the program does not run commands from the configuration.")); break;
-                    case "saveconfig" or "fwmark": break;   // dotyczy tylko Linuksa
-                    default: throw Blad(nr, T($"nieznane ustawienie {nazwa}", $"unknown setting {nazwa}"));
+                        k.Notes.Add(T($"Pominięto {name}: program nie uruchamia poleceń z konfiguracji.", $"Skipped {name}: the program does not run commands from the configuration.")); break;
+                    case "saveconfig" or "fwmark": break;   // Linux only
+                    default: throw Failure(lineNo, T($"nieznane ustawienie {name}", $"unknown setting {name}"));
                 }
             }
             else if (w != null)
             {
-                switch (klucz)
+                switch (key)
                 {
-                    case "publickey": w.KluczPubliczny = Klucz(wartosc, nr, nazwa); break;
-                    case "presharedkey": w.KluczWspolny = Klucz(wartosc, nr, nazwa); break;
-                    case "allowedips": foreach (string a in Lista(wartosc)) w.AllowedIPs.Add(Adres(a, nr).Siec); break;
-                    case "endpoint": (w.Host, w.Port) = Endpoint(wartosc, nr); break;
+                    case "publickey": w.PublicKey = ParseKey(value, lineNo, name); break;
+                    case "presharedkey": w.PresharedKey = ParseKey(value, lineNo, name); break;
+                    case "allowedips": foreach (string a in SplitList(value)) w.AllowedIPs.Add(ParseAddress(a, lineNo).Network); break;
+                    case "endpoint": (w.Host, w.Port) = ParseEndpoint(value, lineNo); break;
                     case "persistentkeepalive":
-                        w.Keepalive = wartosc.Equals("off", StringComparison.OrdinalIgnoreCase) ? 0 : Liczba(wartosc, 0, 65535, nr, nazwa); break;
-                    default: throw Blad(nr, T($"nieznane ustawienie {nazwa}", $"unknown setting {nazwa}"));
+                        w.Keepalive = value.Equals("off", StringComparison.OrdinalIgnoreCase) ? 0 : ParseNumber(value, 0, 65535, lineNo, name); break;
+                    default: throw Failure(lineNo, T($"nieznane ustawienie {name}", $"unknown setting {name}"));
                 }
             }
-            else throw Blad(nr, T("ustawienie przed sekcją [Interface]", "setting before the [Interface] section"));
+            else throw Failure(lineNo, T("ustawienie przed sekcją [Interface]", "setting before the [Interface] section"));
         }
-        if (k.KluczPrywatny.Length == 0) throw new FormatException(T("W konfiguracji brakuje PrivateKey w sekcji [Interface].", "The configuration has no PrivateKey in the [Interface] section."));
-        if (k.Adresy.Count == 0) throw new FormatException(T("W konfiguracji brakuje Address w sekcji [Interface].", "The configuration has no Address in the [Interface] section."));
-        if (k.Wezly.Count == 0) throw new FormatException(T("W konfiguracji brakuje sekcji [Peer].", "The configuration has no [Peer] section."));
-        if (k.Wezly.Any(x => x.KluczPubliczny.Length == 0)) throw new FormatException(T("W sekcji [Peer] brakuje PublicKey.", "The [Peer] section has no PublicKey."));
+        if (k.PrivateKey.Length == 0) throw new FormatException(T("W konfiguracji brakuje PrivateKey w sekcji [Interface].", "The configuration has no PrivateKey in the [Interface] section."));
+        if (k.Addresses.Count == 0) throw new FormatException(T("W konfiguracji brakuje Address w sekcji [Interface].", "The configuration has no Address in the [Interface] section."));
+        if (k.Peers.Count == 0) throw new FormatException(T("W konfiguracji brakuje sekcji [Peer].", "The configuration has no [Peer] section."));
+        if (k.Peers.Any(x => x.PublicKey.Length == 0)) throw new FormatException(T("W sekcji [Peer] brakuje PublicKey.", "The [Peer] section has no PublicKey."));
         return k;
     }
 
-    private static FormatException Blad(int nr, string co) => new(T($"Błąd w linii {nr} konfiguracji: {co}.", $"Error in line {nr} of the configuration: {co}."));
+    private static FormatException Failure(int lineNo, string what) => new(T($"Błąd w linii {lineNo} konfiguracji: {what}.", $"Error in line {lineNo} of the configuration: {what}."));
 
-    private static string[] Lista(string s) => s.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+    private static string[] SplitList(string s) => s.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
-    private static int Liczba(string s, int od, int dO, int nr, string nazwa) =>
-        int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n >= od && n <= dO
-            ? n : throw Blad(nr, T($"{nazwa} musi być liczbą od {od} do {dO}", $"{nazwa} must be a number from {od} to {dO}"));
+    private static int ParseNumber(string s, int min, int max, int lineNo, string name) =>
+        int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n >= min && n <= max
+            ? n : throw Failure(lineNo, T($"{name} musi być liczbą od {min} do {max}", $"{name} must be a number from {min} to {max}"));
 
-    private static byte[] Klucz(string s, int nr, string nazwa)
+    private static byte[] ParseKey(string s, int lineNo, string name)
     {
         byte[] b = new byte[33];
         if (s.Length == 44 && Convert.TryFromBase64String(s, b, out int n) && n == 32) return b[..32];
-        throw Blad(nr, T($"{nazwa} nie jest poprawnym kluczem WireGuard", $"{nazwa} is not a valid WireGuard key"));   // wartosci klucza nie pokazujemy
+        throw Failure(lineNo, T($"{name} nie jest poprawnym kluczem WireGuard", $"{name} is not a valid WireGuard key"));   // the value of the key is not shown
     }
 
-    private static AdresTunelu Adres(string s, int nr)
+    private static TunnelAddress ParseAddress(string s, int lineNo)
     {
         string[] c = s.Split('/');
         if (c.Length <= 2 && IPAddress.TryParse(c[0], out IPAddress? ip) && (ip.AddressFamily == AddressFamily.InterNetworkV6 || c[0].Count(z => z == '.') == 3))
         {
-            int max = ip.AddressFamily == AddressFamily.InterNetwork ? 32 : 128, prefiks = max;
-            if (c.Length == 1 || int.TryParse(c[1], NumberStyles.None, CultureInfo.InvariantCulture, out prefiks) && prefiks <= max) return new(ip, prefiks);
+            int max = ip.AddressFamily == AddressFamily.InterNetwork ? 32 : 128, prefix = max;
+            if (c.Length == 1 || int.TryParse(c[1], NumberStyles.None, CultureInfo.InvariantCulture, out prefix) && prefix <= max) return new(ip, prefix);
         }
-        throw Blad(nr, T($"„{s}” nie jest adresem IP z maską", $"“{s}” is not an IP address with a mask"));
+        throw Failure(lineNo, T($"„{s}” nie jest adresem IP z maską", $"“{s}” is not an IP address with a mask"));
     }
 
-    private static (string, int) Endpoint(string s, int nr)
+    private static (string, int) ParseEndpoint(string s, int lineNo)
     {
         int d = s.LastIndexOf(':');
         if (d > 0 && int.TryParse(s[(d + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is > 0 and <= 65535)
             return (s[..d].Trim('[', ']'), port);
-        throw Blad(nr, T("Endpoint musi mieć postać adres:port", "Endpoint must have the form address:port"));
+        throw Failure(lineNo, T("Endpoint musi mieć postać adres:port", "Endpoint must have the form address:port"));
     }
 }
 
-/// <summary>Zaslania klucze, dopoki uzytkownik nie kliknie "Pokaż klucze", i wstawia je z powrotem przy zapisie.</summary>
-public static class UkrywanieKluczy
+/// <summary>Masks the keys until the user clicks "Show keys", and puts them back on save.</summary>
+public static class KeyMasking
 {
-    private static string PoPolsku(int i) => $"(zapisany klucz {i})";
-    private static string PoAngielsku(int i) => $"(saved key {i})";
+    private static string InPolish(int i) => $"(zapisany klucz {i})";
+    private static string InEnglish(int i) => $"(saved key {i})";
 
-    public static string Ukryj(string tekst, out List<string> klucze)
+    public static string Mask(string text, out List<string> keys)
     {
-        var lista = new List<string>();
-        string[] linie = tekst.Replace("\r\n", "\n").Split('\n');
-        for (int i = 0; i < linie.Length; i++)
+        var list = new List<string>();
+        string[] lines = text.Replace("\r\n", "\n").Split('\n');
+        for (int i = 0; i < lines.Length; i++)
         {
-            if (!LiniaKlucza(linie[i], out int r)) continue;
-            lista.Add(linie[i][(r + 1)..].Trim());
-            linie[i] = $"{linie[i][..r].Trim()} = {T(PoPolsku(lista.Count), PoAngielsku(lista.Count))}";
+            if (!IsKeyLine(lines[i], out int r)) continue;
+            list.Add(lines[i][(r + 1)..].Trim());
+            lines[i] = $"{lines[i][..r].Trim()} = {T(InPolish(list.Count), InEnglish(list.Count))}";
         }
-        klucze = lista;
-        return string.Join("\r\n", linie);
+        keys = list;
+        return string.Join("\r\n", lines);
     }
 
-    /// <summary>Znacznik dziala tylko w linii klucza. Wpisany np. w DNS odslonilby klucz z pominieciem "Pokaż klucze".</summary>
-    public static string Przywroc(string tekst, List<string> klucze)
+    /// <summary>The mask works only on a key line. Typed, for example, in DNS it would reveal a key without "Show keys".</summary>
+    public static string Restore(string text, List<string> keys)
     {
-        string[] linie = tekst.Split('\n');
-        for (int l = 0; l < linie.Length; l++)
+        string[] lines = text.Split('\n');
+        for (int l = 0; l < lines.Length; l++)
         {
-            if (!LiniaKlucza(linie[l], out _)) continue;
-            for (int i = klucze.Count; i > 0; i--) linie[l] = linie[l].Replace(PoPolsku(i), klucze[i - 1]).Replace(PoAngielsku(i), klucze[i - 1]);
+            if (!IsKeyLine(lines[l], out _)) continue;
+            for (int i = keys.Count; i > 0; i--) lines[l] = lines[l].Replace(InPolish(i), keys[i - 1]).Replace(InEnglish(i), keys[i - 1]);
         }
-        return string.Join('\n', linie);
+        return string.Join('\n', lines);
     }
 
-    /// <summary>Takze wykomentowana: stary klucz w komentarzu to nadal klucz. Musi lapac wszystko, co za klucz uzna Parsuj, np. nazwe po twardej spacji.</summary>
-    private static bool LiniaKlucza(string linia, out int rowna)
+    /// <summary>Also a commented-out one: an old key in a comment is still a key. Must catch everything Parse accepts as a key, for example a name followed by a non-breaking space.</summary>
+    private static bool IsKeyLine(string line, out int equals)
     {
-        rowna = linia.IndexOf('=');
-        if (rowna <= 0) return false;
-        string nazwa = string.Concat(linia[..rowna].Where(char.IsAsciiLetter)).ToLowerInvariant();
-        return nazwa.EndsWith("privatekey") || nazwa.EndsWith("presharedkey");
+        equals = line.IndexOf('=');
+        if (equals <= 0) return false;
+        string name = string.Concat(line[..equals].Where(char.IsAsciiLetter)).ToLowerInvariant();
+        return name.EndsWith("privatekey") || name.EndsWith("presharedkey");
     }
 }

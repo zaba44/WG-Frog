@@ -5,229 +5,229 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 using FrogVXLAN.WireGuard;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Security;
 
 namespace FrogVXLAN;
 
-/// <summary>Ustawienia VXLAN jednego tunelu.</summary>
-public sealed class Konfiguracja
+/// <summary>VXLAN settings of one tunnel.</summary>
+public sealed class VxlanSettings
 {
     [JsonPropertyName("vtep")] public string Vtep { get; set; } = "";
     [JsonPropertyName("vni")] public uint Vni { get; set; } = 46;
-    [JsonPropertyName("port")] public int Port { get; set; } = Vxlan.DomyslnyPort;
+    [JsonPropertyName("port")] public int Port { get; set; } = Vxlan.DefaultPort;
 
-    /// <summary>0 = dobierz do MTU drogi (w typowym WireGuardzie 1420 - 50 = 1370).</summary>
+    /// <summary>0 = fit the path MTU (1420 - 50 = 1370 in a typical WireGuard tunnel).</summary>
     [JsonPropertyName("mtu")] public int Mtu { get; set; }
 
-    /// <summary>Opis pierwszego bledu albo null, gdy ustawienia sa dobre.</summary>
-    public string? Sprawdz()
+    /// <summary>Description of the first error, or null when the settings are fine.</summary>
+    public string? Validate()
     {
-        // TryParse przyjmuje tez "172" - zapis musi wrocic taki sam, zeby byl pelnym adresem
+        // TryParse also accepts "172"; the text must come back the same to be a full address
         if (!IPAddress.TryParse(Vtep, out IPAddress? a) || a.AddressFamily != AddressFamily.InterNetwork || a.ToString() != Vtep)
             return T("Adres routera w VXLAN musi być adresem IPv4, na przykład 10.8.0.1.", "The router address for VXLAN must be an IPv4 address, for example 10.8.0.1.");
-        if (Vni is 0 or > Vxlan.NajwiekszeVni) return T("VNI musi być liczbą od 1 do 16777215.", "VNI must be a number from 1 to 16777215.");
+        if (Vni is 0 or > Vxlan.MaxVni) return T("VNI musi być liczbą od 1 do 16777215.", "VNI must be a number from 1 to 16777215.");
         if (Port is < 1 or > 65535) return T("Port musi być liczbą od 1 do 65535.", "The port must be a number from 1 to 65535.");
         if (Mtu != 0 && Mtu is < 576 or > 1500) return T("MTU musi być zerem albo liczbą od 576 do 1500.", "MTU must be zero or a number from 576 to 1500.");
         return null;
     }
 }
 
-/// <summary>Zapisany tunel. Konfiguracja WireGuard (z kluczem prywatnym) lezy na dysku tylko zaszyfrowana.</summary>
-public sealed class Profil
+/// <summary>A saved tunnel. The WireGuard configuration (with the private key) is stored on disk only in encrypted form.</summary>
+public sealed class TunnelProfile
 {
     [JsonPropertyName("id")] public Guid Id { get; set; } = Guid.NewGuid();
-    [JsonPropertyName("nazwa")] public string Nazwa { get; set; } = "";
-    [JsonPropertyName("wireguard")] public string Zaszyfrowane { get; set; } = "";
-    [JsonPropertyName("vxlan")] public Konfiguracja? Vxlan { get; set; }
-    [JsonPropertyName("tylkoVxlan")] public bool TylkoVxlan { get; set; } = true;
-    [JsonPropertyName("most")] public string Most { get; set; } = "bridge";
-    [JsonPropertyName("interfejsWg")] public string InterfejsWg { get; set; } = "wireguard1";
-    [JsonPropertyName("laczPrzyStarcie")] public bool LaczPrzyStarcie { get; set; }
-    [JsonPropertyName("ulubiony")] public bool Ulubiony { get; set; }
+    [JsonPropertyName("nazwa")] public string Name { get; set; } = "";
+    [JsonPropertyName("wireguard")] public string EncryptedConfig { get; set; } = "";
+    [JsonPropertyName("vxlan")] public VxlanSettings? Vxlan { get; set; }
+    [JsonPropertyName("tylkoVxlan")] public bool OnlyVxlan { get; set; } = true;
+    [JsonPropertyName("most")] public string Bridge { get; set; } = "bridge";
+    [JsonPropertyName("interfejsWg")] public string WireGuardInterface { get; set; } = "wireguard1";
+    [JsonPropertyName("laczPrzyStarcie")] public bool ConnectAtStart { get; set; }
+    [JsonPropertyName("ulubiony")] public bool IsFavorite { get; set; }
 
-    /// <summary>Kopie tego tunelu ma usluga Windows i to ona go prowadzi.</summary>
-    [JsonPropertyName("przedLogowaniem")] public bool PrzedLogowaniem { get; set; }
-    [JsonPropertyName("ostatnieAdresy")] public List<string> OstatnieAdresy { get; set; } = [];
+    /// <summary>The Windows service has a copy of this tunnel and runs it.</summary>
+    [JsonPropertyName("przedLogowaniem")] public bool BeforeSignIn { get; set; }
+    [JsonPropertyName("ostatnieAdresy")] public List<string> LastAddresses { get; set; } = [];
 
-    /// <summary>Sieci, ktore maja isc w calosci przez tunel, choc ma je tez karta sieciowa (Kolizja.KluczZgody).</summary>
-    [JsonPropertyName("calaSiec")] public List<string> CalaSiec { get; set; } = [];
+    /// <summary>Networks that go entirely through the tunnel although a network adapter has them too (RouteCollision.ConsentKey).</summary>
+    [JsonPropertyName("calaSiec")] public List<string> WholeNetworks { get; set; } = [];
 
-    /// <summary>Zaufane sieci, w ktorych ten tunel jest zbedny: w nich sie rozlacza, poza nimi laczy sam. Dziala razem z laczeniem przy starcie.</summary>
-    [JsonPropertyName("nieWSieciach")] public List<Guid> NieWSieciach { get; set; } = [];
+    /// <summary>Trusted networks in which this tunnel is not needed: it disconnects in them and connects on its own elsewhere. Works together with connecting at start.</summary>
+    [JsonPropertyName("nieWSieciach")] public List<Guid> NotInNetworks { get; set; } = [];
 
-    [JsonIgnore] public bool PilnujeSieci => NieWSieciach.Count > 0 && (LaczPrzyStarcie || PrzedLogowaniem);
+    [JsonIgnore] public bool FollowsNetworks => NotInNetworks.Count > 0 && (ConnectAtStart || BeforeSignIn);
 
-    /// <summary>Null = klucze chroni samo konto Windows. Ustawia go okno, gdy jest haslo glowne.</summary>
-    [JsonIgnore] public Sejf? Sejf { get; set; }
+    /// <summary>Null = only the Windows account protects the keys. The window sets it when there is a master password.</summary>
+    [JsonIgnore] public Vault? Vault { get; set; }
 
-    /// <summary>Tresc konfiguracji albo pusty tekst, gdy profil to sam VXLAN.</summary>
+    /// <summary>The configuration text, or an empty string when the profile is VXLAN only.</summary>
     [JsonIgnore]
-    public string Tekst
+    public string ConfigText
     {
-        get => Zaszyfrowane.Length == 0 ? "" : Sejf.ToDaneSejfu(Zaszyfrowane) ? (Sejf ?? throw new CryptographicException(T("Brakuje danych zabezpieczeń.", "Security data is missing."))).Odszyfruj(Zaszyfrowane, Id) : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Zaszyfrowane), Id.ToByteArray(), DataProtectionScope.CurrentUser));
-        set => Zaszyfrowane = value.Trim().Length == 0 ? "" : Sejf != null ? Sejf.Szyfruj(value, Id) : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Id.ToByteArray(), DataProtectionScope.CurrentUser));
+        get => EncryptedConfig.Length == 0 ? "" : Vault.IsVaultData(EncryptedConfig) ? (Vault ?? throw new CryptographicException(T("Brakuje danych zabezpieczeń.", "Security data is missing."))).Decrypt(EncryptedConfig, Id) : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(EncryptedConfig), Id.ToByteArray(), DataProtectionScope.CurrentUser));
+        set => EncryptedConfig = value.Trim().Length == 0 ? "" : Vault != null ? Vault.Encrypt(value, Id) : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Id.ToByteArray(), DataProtectionScope.CurrentUser));
     }
 
-    [JsonIgnore] public bool MaWireGuard => Zaszyfrowane.Length > 0;
+    [JsonIgnore] public bool HasWireGuard => EncryptedConfig.Length > 0;
 
-    /// <summary>Nazwa trafia do nazwy karty sieciowej, wiec te same ograniczenia co w aplikacji WireGuard.</summary>
-    public static string? SprawdzNazwe(string n) =>
+    /// <summary>The name becomes part of the network adapter name, so it has the same limits as in the WireGuard app.</summary>
+    public static string? ValidateName(string n) =>
         n.Length is 0 or > 32 || !n.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '+' or '=' or '@' or ' ') || n.Trim() != n
             ? T("Nazwa może mieć do 32 znaków: litery, cyfry, spacje oraz - _ . + = @", "The name can have up to 32 characters: letters, digits, spaces and - _ . + = @") : null;
 
-    /// <summary>Sieci, ktore tunel ma przejac: wszystkie z AllowedIPs albo sam adres routera VXLAN.</summary>
-    public List<IPNetwork> Trasy(KonfiguracjaWg k) =>
-        Vxlan != null && TylkoVxlan ? [Sieci.Host(IPAddress.Parse(Vxlan.Vtep))] : k.BezTras ? [] : k.Trasy;
+    /// <summary>Networks the tunnel should take: everything in AllowedIPs, or just the VXLAN router address.</summary>
+    public List<IPNetwork> RoutesFor(WireGuardConfig k) =>
+        Vxlan != null && OnlyVxlan ? [IpNetworks.Host(IPAddress.Parse(Vxlan.Vtep))] : k.NoRoutes ? [] : k.Routes;
 
-    /// <summary>Pelna kontrola przed zapisem. Null = dobrze.</summary>
-    public static string? Sprawdz(string nazwa, string tekst, Konfiguracja? vxlan)
+    /// <summary>Full validation before saving. Null = fine.</summary>
+    public static string? Validate(string name, string text, VxlanSettings? vxlan)
     {
-        if (SprawdzNazwe(nazwa) is { } zla) return zla;
-        if (vxlan?.Sprawdz() is { } zly) return zly;
-        if (tekst.Trim().Length == 0) return vxlan == null ? T("Wklej konfigurację WireGuard albo włącz VXLAN.", "Paste a WireGuard configuration or turn on VXLAN.") : null;
+        if (ValidateName(name) is { } nameError) return nameError;
+        if (vxlan?.Validate() is { } vxlanError) return vxlanError;
+        if (text.Trim().Length == 0) return vxlan == null ? T("Wklej konfigurację WireGuard albo włącz VXLAN.", "Paste a WireGuard configuration or turn on VXLAN.") : null;
         try
         {
-            KonfiguracjaWg k = KonfiguracjaWg.Parsuj(tekst);
-            if (vxlan != null && !k.Trasy.Any(t => t.Contains(IPAddress.Parse(vxlan.Vtep))))
+            WireGuardConfig k = WireGuardConfig.Parse(text);
+            if (vxlan != null && !k.Routes.Any(t => t.Contains(IPAddress.Parse(vxlan.Vtep))))
                 return T($"Adres routera {vxlan.Vtep} nie należy do AllowedIPs tego tunelu, więc WireGuard nie przepuści VXLAN-u.", $"The router address {vxlan.Vtep} is not in this tunnel's AllowedIPs, so WireGuard will not let VXLAN through.");
-            if (vxlan != null && k.Adresy.Any(a => a.Adres.ToString() == vxlan.Vtep))
+            if (vxlan != null && k.Addresses.Any(a => a.Address.ToString() == vxlan.Vtep))
                 return T($"{vxlan.Vtep} to adres tego komputera w tunelu. Wpisz adres routera po drugiej stronie.", $"{vxlan.Vtep} is this computer's address in the tunnel. Enter the address of the router on the other side.");
         }
         catch (FormatException e) { return e.Message; }
         return null;
     }
 
-    /// <summary>Najbardziej prawdopodobny adres routera w tunelu.</summary>
-    public static string ZgadnijVtep(KonfiguracjaWg k)
+    /// <summary>The most likely router address inside the tunnel.</summary>
+    public static string GuessVtep(WireGuardConfig k)
     {
-        foreach (AdresTunelu a in k.Adresy.Where(a => a.Adres.AddressFamily == AddressFamily.InterNetwork))
+        foreach (TunnelAddress a in k.Addresses.Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork))
         {
-            IPAddress r = Sieci.Pierwszy(a.Prefiks is < 31 and >= 16 ? a.Siec : Sieci.Utworz(a.Adres, 24));
-            if (!r.Equals(a.Adres) && k.Trasy.Any(t => t.Contains(r))) return r.ToString();
+            IPAddress r = IpNetworks.FirstHost(a.PrefixLength is < 31 and >= 16 ? a.Network : IpNetworks.Create(a.Address, 24));
+            if (!r.Equals(a.Address) && k.Routes.Any(t => t.Contains(r))) return r.ToString();
         }
         return "";
     }
 }
 
-public enum Motyw { JakWindows, Jasny, Ciemny }
+public enum AppTheme { FollowWindows, Light, Dark }
 
-public sealed class Ustawienia
+public sealed class AppSettings
 {
-    [JsonPropertyName("motyw")] public Motyw Motyw { get; set; }
-    [JsonPropertyName("jezyk")] public JezykProgramu Jezyk { get; set; }
-    [JsonPropertyName("listaSzczegolowa")] public bool ListaSzczegolowa { get; set; }
-    [JsonPropertyName("startSchowany")] public bool StartSchowany { get; set; } = true;
-    [JsonPropertyName("krzyzykChowa")] public bool KrzyzykChowa { get; set; } = true;
-    [JsonPropertyName("powiadomZerwanie")] public bool PowiadomZerwanie { get; set; } = true;
-    [JsonPropertyName("powiadomPowrot")] public bool PowiadomPowrot { get; set; } = true;
-    [JsonPropertyName("wiadomoZeSieChowa")] public bool WiadomoZeSieChowa { get; set; }
+    [JsonPropertyName("motyw")] public AppTheme Theme { get; set; }
+    [JsonPropertyName("jezyk")] public AppLanguage Language { get; set; }
+    [JsonPropertyName("listaSzczegolowa")] public bool DetailedList { get; set; }
+    [JsonPropertyName("startSchowany")] public bool StartHidden { get; set; } = true;
+    [JsonPropertyName("krzyzykChowa")] public bool CloseHides { get; set; } = true;
+    [JsonPropertyName("powiadomZerwanie")] public bool NotifyLost { get; set; } = true;
+    [JsonPropertyName("powiadomPowrot")] public bool NotifyRestored { get; set; } = true;
+    [JsonPropertyName("wiadomoZeSieChowa")] public bool HideHintShown { get; set; }
 }
 
-public sealed class Magazyn
+public sealed class TunnelStore
 {
-    [JsonPropertyName("ustawienia")] public Ustawienia Ustawienia { get; set; } = new();
-    [JsonPropertyName("tunele")] public List<Profil> Tunele { get; set; } = [];
-    [JsonPropertyName("zaufaneSieci")] public List<ZaufanaSiec> ZaufaneSieci { get; set; } = [];
+    [JsonPropertyName("ustawienia")] public AppSettings Settings { get; set; } = new();
+    [JsonPropertyName("tunele")] public List<TunnelProfile> Tunnels { get; set; } = [];
+    [JsonPropertyName("zaufaneSieci")] public List<TrustedNetwork> TrustedNetworks { get; set; } = [];
 
-    public List<ZaufanaSiec> SieciDla(Profil p) => [.. ZaufaneSieci.Where(s => p.NieWSieciach.Contains(s.Id))];
+    public List<TrustedNetwork> NetworksFor(TunnelProfile p) => [.. TrustedNetworks.Where(s => p.NotInNetworks.Contains(s.Id))];
 
-    /// <summary>Jest dopiero po ustawieniu hasla glownego.</summary>
-    [JsonPropertyName("sejf"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Sejf? Sejf { get; set; }
+    /// <summary>Present only after a master password has been set.</summary>
+    [JsonPropertyName("sejf"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Vault? Vault { get; set; }
 
-    internal static string Folder = Dane.Folder;   // testy podmieniaja
-    internal static string Nowy => Path.Combine(Folder, "WG-Frog-tunele.json");
+    internal static string Folder = UserData.Folder;   // replaced in tests
+    internal static string NewPath => Path.Combine(Folder, "WG-Frog-tunele.json");
 
     /// <summary>
-    /// Tunele pod haslem maja osobny plik. Wersja 0.4 nie zna sejfu: przy pierwszym zapisie pominelaby go, a bez niego tuneli
-    /// nie da sie juz odszyfrowac. Tego pliku w ogole nie zobaczy.
+    /// Password-protected tunnels have their own file. Version 0.4 does not know the vault: it would drop it on the first save, and without it
+    /// the tunnels cannot be decrypted. It will never see this file.
     /// </summary>
-    internal static string PlikSejfu => Path.Combine(Folder, "WG-Frog-sejf.json");
+    internal static string VaultPath => Path.Combine(Folder, "WG-Frog-sejf.json");
 
-    /// <summary>Ostatni zapis sprzed ustawienia hasla. Klucze w nim chroni tylko konto Windows.</summary>
-    internal static string SprzedHasla => Path.Combine(Folder, "WG-Frog-tunele-sprzed-hasla.json");
+    /// <summary>The last file saved before the password was set. Only the Windows account protects the keys in it.</summary>
+    internal static string BeforePasswordPath => Path.Combine(Folder, "WG-Frog-tunele-sprzed-hasla.json");
 
-    /// <summary>Plik wersji 0.2, gdy program nazywal sie FrogVXLAN. Tylko do odczytu, zapis idzie juz do nowego.</summary>
-    internal static string Stary => Path.Combine(Folder, "FrogVXLAN-tunele.json");
+    /// <summary>The file of version 0.2, when the program was called FrogVXLAN. Read only; saving already goes to the new one.</summary>
+    internal static string LegacyPath => Path.Combine(Folder, "FrogVXLAN-tunele.json");
 
-    /// <summary>Uszkodzonego pliku nie nadpisujemy po cichu: zostaje pod inna nazwa, a blad idzie do dziennika.</summary>
-    public static Magazyn Wczytaj(Action<string> dziennik)
+    /// <summary>A damaged file is not silently overwritten: it is kept under another name and the error goes to the log.</summary>
+    public static TunnelStore Load(Action<string> log)
     {
-        string plik = Istnieje(PlikSejfu) ? PlikSejfu : Istnieje(Nowy) ? Nowy : Stary;
-        if (!Istnieje(plik)) return new Magazyn();
+        string file = Exists(VaultPath) ? VaultPath : Exists(NewPath) ? NewPath : LegacyPath;
+        if (!Exists(file)) return new TunnelStore();
         try
         {
-            Magazyn m = JsonSerializer.Deserialize(Tresc(plik), Json.Default.Magazyn) ?? new Magazyn();
-            foreach (Profil p in m.Tunele) p.Sejf = m.Sejf;
-            m.Sejf?.OtworzKontem();
-            if (plik == Stary) dziennik(T($"Przejęto tunele z programu FrogVXLAN: {m.Tunele.Count}.", $"Tunnels taken over from FrogVXLAN: {m.Tunele.Count}."));
+            TunnelStore m = JsonSerializer.Deserialize(Content(file), Json.Default.TunnelStore) ?? new TunnelStore();
+            foreach (TunnelProfile p in m.Tunnels) p.Vault = m.Vault;
+            m.Vault?.OpenWithAccount();
+            if (file == LegacyPath) log(T($"Przejęto tunele z programu FrogVXLAN: {m.Tunnels.Count}.", $"Tunnels taken over from FrogVXLAN: {m.Tunnels.Count}."));
             return m;
         }
         catch (JsonException e)
         {
-            string kopia = $"{plik}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
-            Dane.Jako(() => File.Move(plik, kopia));   // gdyby zostal na miejscu, nastepny start znowu wzialby jego zamiast nowo zapisanych tuneli
-            dziennik(T($"BŁĄD: nie udało się odczytać zapisanych tuneli ({e.Message}). Plik zachowany jako {Path.GetFileName(kopia)}.", $"ERROR: could not read the saved tunnels ({e.Message}). The file was kept as {Path.GetFileName(kopia)}."));
-            return new Magazyn();
+            string backup = $"{file}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
+            UserData.AsUser(() => File.Move(file, backup));   // if it stayed in place, the next start would pick it again instead of the newly saved tunnels
+            log(T($"BŁĄD: nie udało się odczytać zapisanych tuneli ({e.Message}). Plik zachowany jako {Path.GetFileName(backup)}.", $"ERROR: could not read the saved tunnels ({e.Message}). The file was kept as {Path.GetFileName(backup)}."));
+            return new TunnelStore();
         }
     }
 
-    public void Zapisz()
+    public void Save()
     {
-        byte[] dane = JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.Magazyn);
-        Dane.Jako(() => ZapisPliku.Calosc(Sejf != null ? PlikSejfu : Nowy, dane));
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(this, Json.Default.TunnelStore);
+        UserData.AsUser(() => FileSaver.Save(Vault != null ? VaultPath : NewPath, data));
     }
 
-    // Pliki leza w folderze uzytkownika, patrz Dane.
-    private static bool Istnieje(string plik) => Dane.Jako(() => File.Exists(plik));
-    private static string Tresc(string plik) => Dane.Jako(() => File.ReadAllText(plik));
-    private static void Skasuj(string plik) => Dane.Jako(() => File.Delete(plik));
+    // The files are in the user's folder, see UserData.
+    private static bool Exists(string file) => UserData.AsUser(() => File.Exists(file));
+    private static string Content(string file) => UserData.AsUser(() => File.ReadAllText(file));
+    private static void Delete(string file) => UserData.AsUser(() => File.Delete(file));
 
     /// <summary>
-    /// Szyfruje wszystkie tunele od nowa: pod nowym sejfem albo (null) pod samym kontem Windows. Albo przechodza wszystkie,
-    /// albo nic sie nie zmienia. Stary plik znika dopiero po probnym odczytaniu nowego.
+    /// Encrypts all tunnels again: with the new vault, or (null) with the Windows account only. Either all of them move
+    /// or nothing changes. The old file disappears only after the new one has been read back.
     /// </summary>
-    public void Przeszyfruj(Sejf? nowy)
+    public void Reencrypt(Vault? newVault)
     {
-        Sejf? stary = Sejf;
-        var dotad = Tunele.Select(p => (Profil: p, p.Zaszyfrowane)).ToList();
-        string[] teksty = [.. Tunele.Select(p =>
+        Vault? oldVault = Vault;
+        var previous = Tunnels.Select(p => (Profile: p, p.EncryptedConfig)).ToList();
+        string[] texts = [.. Tunnels.Select(p =>
         {
-            try { return p.Tekst; }
-            catch (Exception e) when (e is CryptographicException or FormatException) { throw new CryptographicException(T($"Tunelu „{p.Nazwa}” nie da się odczytać na tym koncie Windows. Usuń go i spróbuj ponownie.", $"The tunnel “{p.Nazwa}” cannot be read with this Windows account. Delete it and try again.")); }
+            try { return p.ConfigText; }
+            catch (Exception e) when (e is CryptographicException or FormatException) { throw new CryptographicException(T($"Tunelu „{p.Name}” nie da się odczytać na tym koncie Windows. Usuń go i spróbuj ponownie.", $"The tunnel “{p.Name}” cannot be read with this Windows account. Delete it and try again.")); }
         })];
         try
         {
-            Sejf = nowy;
-            for (int i = 0; i < Tunele.Count; i++) (Tunele[i].Sejf, Tunele[i].Tekst) = (nowy, teksty[i]);
-            Zapisz();
-            Magazyn proba = JsonSerializer.Deserialize(Tresc(nowy != null ? PlikSejfu : Nowy), Json.Default.Magazyn)!;
-            for (int i = 0; i < teksty.Length; i++)
+            Vault = newVault;
+            for (int i = 0; i < Tunnels.Count; i++) (Tunnels[i].Vault, Tunnels[i].ConfigText) = (newVault, texts[i]);
+            Save();
+            TunnelStore check = JsonSerializer.Deserialize(Content(newVault != null ? VaultPath : NewPath), Json.Default.TunnelStore)!;
+            for (int i = 0; i < texts.Length; i++)
             {
-                proba.Tunele[i].Sejf = nowy;
-                if (proba.Tunele[i].Tekst != teksty[i]) throw new CryptographicException(T("Zapisanych tuneli nie udało się odczytać z powrotem.", "The saved tunnels could not be read back."));
+                check.Tunnels[i].Vault = newVault;
+                if (check.Tunnels[i].ConfigText != texts[i]) throw new CryptographicException(T("Zapisanych tuneli nie udało się odczytać z powrotem.", "The saved tunnels could not be read back."));
             }
-            if (nowy == null) Skasuj(PlikSejfu);   // dopoki jest, program czyta wlasnie jego
+            if (newVault == null) Delete(VaultPath);   // as long as it exists, the program reads this one
         }
         catch
         {
-            Sejf = stary;
-            foreach (var (p, dane) in dotad) (p.Sejf, p.Zaszyfrowane) = (stary, dane);
-            if (stary == null && nowy != null) Skasuj(PlikSejfu);   // inaczej nastepny start wzialby niesprawdzony plik
-            else if (nowy == null) Skasuj(Nowy);   // tu klucze chronilo juz tylko konto Windows, a plik sejfu jest nietkniety
-            else if (stary != null) Zapisz();
+            Vault = oldVault;
+            foreach (var (p, data) in previous) (p.Vault, p.EncryptedConfig) = (oldVault, data);
+            if (oldVault == null && newVault != null) Delete(VaultPath);   // otherwise the next start would pick an unverified file
+            else if (newVault == null) Delete(NewPath);   // here only the Windows account protected the keys, and the vault file is untouched
+            else if (oldVault != null) Save();
             throw;
         }
-        if (stary != null || nowy == null || !Istnieje(Nowy)) return;
-        try { Dane.Jako(() => File.Move(Nowy, SprzedHasla, true)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* zostaje pod stara nazwa, a czytany jest i tak plik sejfu */ }
+        if (oldVault != null || newVault == null || !Exists(NewPath)) return;
+        try { UserData.AsUser(() => File.Move(NewPath, BeforePasswordPath, true)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* it stays under the old name, and the vault file is the one being read anyway */ }
     }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
-[JsonSerializable(typeof(Magazyn))]
-[JsonSerializable(typeof(Zasady))]
-[JsonSerializable(typeof(Kopia))]
-[JsonSerializable(typeof(List<WpisKopii>))]
+[JsonSerializable(typeof(TunnelStore))]
+[JsonSerializable(typeof(SecurityRules))]
+[JsonSerializable(typeof(TunnelBackup))]
+[JsonSerializable(typeof(List<BackupEntry>))]
 internal sealed partial class Json : JsonSerializerContext;

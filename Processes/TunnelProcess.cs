@@ -3,146 +3,146 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Usluga;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Service;
 using FrogVXLAN.WireGuard;
 
-namespace FrogVXLAN.Procesy;
+namespace FrogVXLAN.Processes;
 
-public enum Faza { Rozlaczony, Laczenie, Polaczony, NieOdpowiada, Rozlaczanie, Blad }
+public enum TunnelPhase { Disconnected, Connecting, Connected, NotResponding, Disconnecting, Error }
 
-/// <summary>Strona okna: uruchamia proces tunelu, zbiera meldunki, w razie potrzeby konczy go na sile.</summary>
-public sealed class TunelProces(Profil profil, Action<string> dziennik)
+/// <summary>The window side: starts the tunnel process, collects its reports and kills it when needed.</summary>
+public sealed class TunnelProcess(TunnelProfile profile, Action<string> log)
 {
-    private const int CiszaPrzedAlarmem = 15, CiszaPrzyLaczeniu = 90;   // tykniecia zegara, nie czas - uspiony komputer nie wywola alarmu
+    private const int SilenceBeforeAlarm = 15, SilenceWhileConnecting = 90;   // timer ticks, not time, so a sleeping computer raises no alarm
 
-    private readonly SemaphoreSlim _kolejka = new(1, 1);
-    private Process? _proces;
-    private int _cisza, _probyPonowne;
-    private bool _zamierzony, _milczal, _potwierdzony;
-    private string _bladStanu = "";
-    private int _polecenia;
-    private long _poPoleceniu;
+    private readonly SemaphoreSlim _queue = new(1, 1);
+    private Process? _process;
+    private int _silence, _restarts;
+    private bool _intentional, _wasSilent, _confirmed;
+    private string _statusError = "";
+    private int _commandsRunning;
+    private long _lastCommandAt;
 
-    /// <summary>Ustawione, gdy tunel prowadzi usluga Windows. Ten obiekt tylko pokazuje wtedy jej stan i przekazuje polecenia.</summary>
-    public KlientUslugi? Usluga;
+    /// <summary>Set when the Windows service runs the tunnel. This object then only shows its state and passes on commands.</summary>
+    public ServiceClient? Service;
 
-    /// <summary>Wstaje od nowa po awarii.</summary>
-    public bool Ponownie => _probyPonowne > 0;
+    /// <summary>Coming up again after a failure.</summary>
+    public bool Reconnecting => _restarts > 0;
 
-    public Profil Profil { get; } = profil;
-    public volatile Faza Faza = Faza.Rozlaczony;
-    public volatile StanTunelu? Stan;
-    public volatile string Blad = "";
-    public volatile Zlecenie? Ostatnie;
-    public bool Aktywny => Faza is not (Faza.Rozlaczony or Faza.Blad);
-    public bool VxlanDziala => Faza == Faza.Polaczony && Stan is { VxlanDziala: true };
-    public string Karta => TunelWg.NazwaKarty(Profil.Nazwa);
+    public TunnelProfile Profile { get; } = profile;
+    public volatile TunnelPhase Phase = TunnelPhase.Disconnected;
+    public volatile TunnelStatus? State;
+    public volatile string Error = "";
+    public volatile WorkerRequest? LastRequest;
+    public bool IsActive => Phase is not (TunnelPhase.Disconnected or TunnelPhase.Error);
+    public bool VxlanWorks => Phase == TunnelPhase.Connected && State is { VxlanWorks: true };
+    public string Adapter => WireGuardTunnel.AdapterName(Profile.Name);
 
-    /// <summary>Od kiedy tunel dziala bez przerwy, null = nie dziala.</summary>
-    public DateTime? Od { get; private set; }
-    internal void UstawOd(DateTime kiedy) => Od = kiedy;   // do testow wygladu
-    public Pomiar Pomiar { get; } = new();
+    /// <summary>Since when the tunnel has been running without a break, null = it is not running.</summary>
+    public DateTime? Since { get; private set; }
+    internal void SetSince(DateTime when) => Since = when;   // for the appearance tests
+    public TrafficMeter Meter { get; } = new();
 
-    public Widok Widok
+    public TunnelView View
     {
         get
         {
-            long teraz = Environment.TickCount64;
-            long? Temu(long kiedy) => kiedy == 0 ? null : (teraz - kiedy) / 1000;
-            return Ocena.Stan(Faza, _probyPonowne > 0, Profil.MaWireGuard, Stan?.Uzgodnienie, Od is { } o ? (long)(DateTime.Now - o).TotalSeconds : 0,
-                Temu(Pomiar.OstatnieWyslanie), Stan is { Milczy.Length: > 0 });
+            long now = Environment.TickCount64;
+            long? SecondsAgo(long when) => when == 0 ? null : (now - when) / 1000;
+            return TunnelAssessment.Assess(Phase, _restarts > 0, Profile.HasWireGuard, State?.Handshake, Since is { } o ? (long)(DateTime.Now - o).TotalSeconds : 0,
+                SecondsAgo(Meter.LastSent), State is { SilentServer.Length: > 0 });
         }
     }
 
-    /// <summary>Adres w tunelu i serwer do pokazania. Odczyt wymaga odszyfrowania konfiguracji, wiec robimy go raz.</summary>
-    public (string Adres, string Serwer) Konce => _konce ??= CzytajKonce();
-    private (string, string)? _konce;
-    public void ZapomnijKonce() => _konce = null;
+    /// <summary>The address inside the tunnel and the server to show. Reading them needs the configuration decrypted, so it is done once.</summary>
+    public (string Address, string Server) Endpoints => _endpoints ??= ReadEndpoints();
+    private (string, string)? _endpoints;
+    public void ForgetEndpoints() => _endpoints = null;
 
-    private (string, string) CzytajKonce()
+    private (string, string) ReadEndpoints()
     {
-        if (!Profil.MaWireGuard) return ("", "");
+        if (!Profile.HasWireGuard) return ("", "");
         try
         {
-            KonfiguracjaWg k = KonfiguracjaWg.Parsuj(Profil.Tekst);
-            return (string.Join(", ", k.Adresy.Select(a => a.Adres)), string.Join(", ", k.Wezly.Where(w => w.Host.Length > 0).Select(w => w.Host.Contains(':') ? $"[{w.Host}]:{w.Port}" : $"{w.Host}:{w.Port}")));
+            WireGuardConfig k = WireGuardConfig.Parse(Profile.ConfigText);
+            return (string.Join(", ", k.Addresses.Select(a => a.Address)), string.Join(", ", k.Peers.Where(w => w.Host.Length > 0).Select(w => w.Host.Contains(':') ? $"[{w.Host}]:{w.Port}" : $"{w.Host}:{w.Port}")));
         }
         catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or FormatException) { return (T("nie da się odczytać", "cannot be read"), T("nie da się odczytać", "cannot be read")); }
     }
 
-    /// <summary>Ustawiane przez okno na podstawie Kolizje.Zajete(); pusty tekst = spokoj.</summary>
-    public string Kolizja = "";
+    /// <summary>Set by the window based on RouteCollisions.ReadOccupied(); empty = all quiet.</summary>
+    public string CollisionText = "";
 
-    /// <summary>Pokrycie, na ktore uzytkownik sie zgodzil: informacja, nie problem.</summary>
-    public string Pokrycie = "";
+    /// <summary>An overlap the user agreed to: information, not a problem.</summary>
+    public string OverlapText = "";
 
-    /// <summary>Nazwa zaufanej sieci, w ktorej teraz jestesmy, gdy ten tunel ma byc w niej rozlaczony.</summary>
-    public string ZaufanaTeraz = "";
+    /// <summary>The name of the trusted network we are in now, when this tunnel is supposed to be disconnected in it.</summary>
+    public string TrustedNow = "";
 
-    public RegulaSieci Regula { get; } = new();
+    public NetworkRule Rule { get; } = new();
 
-    public async Task Polacz(Zlecenie z)
+    public async Task Connect(WorkerRequest z)
     {
-        _probyPonowne = 0;
-        if (Usluga is not { } u) { await Uruchom(z, false); return; }
-        (Ostatnie, Stan, Blad, Od, Faza) = (z, null, "", null, Faza.Laczenie);
-        await Zlec(() => u.Polacz(Profil.Id, z));
+        _restarts = 0;
+        if (Service is not { } u) { await Run(z, false); return; }
+        (LastRequest, State, Error, Since, Phase) = (z, null, "", null, TunnelPhase.Connecting);
+        await RunCommand(() => u.Connect(Profile.Id, z));
     }
 
-    private async Task Zlec(Func<Task> polecenie)
+    private async Task RunCommand(Func<Task> command)
     {
-        _polecenia++;
-        try { await polecenie(); }
+        _commandsRunning++;
+        try { await command(); }
         catch (InvalidOperationException e)
         {
-            (Blad, Faza) = (e.Message, Faza.Blad);
-            dziennik(T("BŁĄD: ", "ERROR: ") + e.Message);
+            (Error, Phase) = (e.Message, TunnelPhase.Error);
+            log(T("BŁĄD: ", "ERROR: ") + e.Message);
         }
         finally
         {
-            _polecenia--;
-            _poPoleceniu = Environment.TickCount64;
+            _commandsRunning--;
+            _lastCommandAt = Environment.TickCount64;
         }
     }
 
-    /// <param name="pytano">Kiedy okno zapytalo. Odpowiedz sprzed ostatniego polecenia jest juz nieaktualna.</param>
-    public void Przyjmij(StanWUsludze s, long pytano)
+    /// <param name="askedAt">When the window asked. A reply from before the last command is already out of date.</param>
+    public void Accept(ServiceTunnelState s, long askedAt)
     {
-        if (_polecenia > 0 || pytano < _poPoleceniu) return;
-        (Faza, Blad, Stan, _probyPonowne) = (s.Faza, s.Blad, s.Stan, s.Ponownie ? 1 : 0);
-        Od = s.OdUtc?.ToLocalTime();
-        if (Ostatnie == null || !Ostatnie.Trasy.SequenceEqual(s.Trasy)) Ostatnie = new Zlecenie { Trasy = s.Trasy };
+        if (_commandsRunning > 0 || askedAt < _lastCommandAt) return;
+        (Phase, Error, State, _restarts) = (s.Phase, s.Error, s.Status, s.Reconnecting ? 1 : 0);
+        Since = s.SinceUtc?.ToLocalTime();
+        if (LastRequest == null || !LastRequest.Routes.SequenceEqual(s.Routes)) LastRequest = new WorkerRequest { Routes = s.Routes };
     }
 
-    public void BrakUslugi(string blad)
+    public void ServiceUnavailable(string error)
     {
-        if (_polecenia == 0) (Faza, Blad, Stan) = (Faza.Blad, blad, null);
+        if (_commandsRunning == 0) (Phase, Error, State) = (TunnelPhase.Error, error, null);
     }
 
-    /// <summary>Proces zaklada trasy juz po powrocie z Polacz. Nastepny tunel musi je zobaczyc, zeby wykryc kolizje.</summary>
-    public async Task PoczekajNaTrasy()
+    /// <summary>The process adds its routes only after Connect returns. The next tunnel has to see them to detect collisions.</summary>
+    public async Task WaitForRoutes()
     {
-        for (int i = 0; i < 60 && Faza == Faza.Laczenie; i++) await Task.Delay(250);
+        for (int i = 0; i < 60 && Phase == TunnelPhase.Connecting; i++) await Task.Delay(250);
     }
 
-    private async Task Uruchom(Zlecenie z, bool wznowienie)
+    private async Task Run(WorkerRequest z, bool isRestart)
     {
-        await _kolejka.WaitAsync();
+        await _queue.WaitAsync();
         try
         {
-            if (_proces != null || wznowienie && _zamierzony) return;   // rozlaczony, gdy wznowienie czekalo
-            _zamierzony = false;
-            Ostatnie = z;
-            Stan = null;
-            Blad = "";
-            _cisza = 0;
-            _bladStanu = "";
-            Od = null;
-            Faza = Faza.Laczenie;
+            if (_process != null || isRestart && _intentional) return;   // disconnected while the restart was waiting
+            _intentional = false;
+            LastRequest = z;
+            State = null;
+            Error = "";
+            _silence = 0;
+            _statusError = "";
+            Since = null;
+            Phase = TunnelPhase.Connecting;
             var p = new Process
             {
-                StartInfo = new ProcessStartInfo(Environment.ProcessPath!, Pracownik.Argument)
+                StartInfo = new ProcessStartInfo(Environment.ProcessPath!, TunnelWorker.Argument)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
@@ -153,170 +153,170 @@ public sealed class TunelProces(Profil profil, Action<string> dziennik)
                 },
             };
             p.Start();
-            _proces = p;
-            _ = Task.Run(() => Sluchaj(p));
-            z.Angielski = Angielski;
-            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(z, Wiadomosci.Default.Zlecenie));
+            _process = p;
+            _ = Task.Run(() => Listen(p));
+            z.IsEnglish = IsEnglish;
+            await p.StandardInput.WriteLineAsync(JsonSerializer.Serialize(z, WorkerJson.Default.WorkerRequest));
             await p.StandardInput.FlushAsync();
         }
         catch (Exception e) when (e is Win32Exception or IOException)
         {
-            Blad = e.Message;
-            Faza = Faza.Blad;
-            dziennik(T("BŁĄD: ", "ERROR: ") + e.Message);
+            Error = e.Message;
+            Phase = TunnelPhase.Error;
+            log(T("BŁĄD: ", "ERROR: ") + e.Message);
         }
-        finally { _kolejka.Release(); }
+        finally { _queue.Release(); }
     }
 
-    private async Task Sluchaj(Process p)
+    private async Task Listen(Process p)
     {
         try
         {
-            while (await p.StandardOutput.ReadLineAsync() is { } linia)
+            while (await p.StandardOutput.ReadLineAsync() is { } line)
             {
-                Meldunek? m;
-                try { m = JsonSerializer.Deserialize(linia, Wiadomosci.Default.Meldunek); }
+                WorkerReport? m;
+                try { m = JsonSerializer.Deserialize(line, WorkerJson.Default.WorkerReport); }
                 catch (JsonException) { continue; }
-                // Dzialajacy tunel potwierdza tylko odczytany stan. Inaczej staly blad odczytu trzymalby na ekranie dawny dobry stan.
-                if (m?.Stan != null || Faza == Faza.Laczenie && m?.BladStanu == null) Interlocked.Exchange(ref _cisza, 0);
-                if (m?.BladStanu is { } n && n != _bladStanu)
+                // Only a status that was read proves the tunnel works. Otherwise a permanent read error would keep an old good state on the screen.
+                if (m?.Status != null || Phase == TunnelPhase.Connecting && m?.StatusError == null) Interlocked.Exchange(ref _silence, 0);
+                if (m?.StatusError is { } n && n != _statusError)
                 {
-                    _bladStanu = n;   // raz, a nie co sekunde
-                    dziennik(T("BŁĄD przy sprawdzaniu stanu: ", "ERROR while checking the state: ") + n);
+                    _statusError = n;   // once, not every second
+                    log(T("BŁĄD przy sprawdzaniu stanu: ", "ERROR while checking the state: ") + n);
                 }
-                if (m?.Dziennik is { } d) dziennik(d);
-                if (m?.Blad is { } b) { Blad = b; dziennik(T("BŁĄD: ", "ERROR: ") + b); }
-                if (m?.Stan is { } s)
+                if (m?.Log is { } d) log(d);
+                if (m?.Error is { } b) { Error = b; log(T("BŁĄD: ", "ERROR: ") + b); }
+                if (m?.Status is { } s)
                 {
-                    Stan = s;
-                    _bladStanu = "";
-                    if (Faza is Faza.Laczenie or Faza.NieOdpowiada) 
+                    State = s;
+                    _statusError = "";
+                    if (Phase is TunnelPhase.Connecting or TunnelPhase.NotResponding) 
                     {
-                        Od ??= DateTime.Now;
-                        Faza = Faza.Polaczony;
-                        _probyPonowne = 0;
+                        Since ??= DateTime.Now;
+                        Phase = TunnelPhase.Connected;
+                        _restarts = 0;
                     }
                 }
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
-        await Zakonczony(p);
+        await OnExited(p);
     }
 
-    /// <summary>Proces zniknal sam. Przy bledzie polaczenia zostaje blad, przy awarii dzialajacego tunelu wznawiamy.</summary>
-    private async Task Zakonczony(Process p)
+    /// <summary>The process disappeared on its own. After a connection error the error stays; after a failure of a working tunnel we restart it.</summary>
+    private async Task OnExited(Process p)
     {
-        bool wznow;
-        await _kolejka.WaitAsync();
+        bool restart;
+        await _queue.WaitAsync();
         try
         {
-            if (!ReferenceEquals(p, _proces)) return;   // rozlaczyl go Rozlacz()
-            _proces = null;
-            await Task.Run(() => Posprzataj(p));
-            // Blad przy pierwszym laczeniu konczy sprawe. Po awarii dzialajacego tunelu probujemy dalej: Windows potrafi jeszcze sprzatac stara karte.
-            wznow = !_zamierzony && (Blad.Length == 0 || _probyPonowne > 0) && _probyPonowne < 3;
-            Stan = null;
-            if (!wznow)
+            if (!ReferenceEquals(p, _process)) return;   // Disconnect() ended it
+            _process = null;
+            await Task.Run(() => CleanUp(p));
+            // An error on the first connection ends the matter. After a failure of a working tunnel we keep trying: Windows may still be cleaning up the old adapter.
+            restart = !_intentional && (Error.Length == 0 || _restarts > 0) && _restarts < 3;
+            State = null;
+            if (!restart)
             {
-                if (Blad.Length == 0) Blad = T("tunel przestał działać", "the tunnel stopped working");
-                Faza = Faza.Blad;
+                if (Error.Length == 0) Error = T("tunel przestał działać", "the tunnel stopped working");
+                Phase = TunnelPhase.Error;
                 return;
             }
-            _probyPonowne++;
-            Blad = "";
-            Faza = Faza.Laczenie;
+            _restarts++;
+            Error = "";
+            Phase = TunnelPhase.Connecting;
         }
-        finally { _kolejka.Release(); }
-        dziennik(T($"Proces tunelu niespodziewanie się skończył. Łączę ponownie (próba {_probyPonowne} z 3).", $"The tunnel process ended unexpectedly. Reconnecting (attempt {_probyPonowne} of 3)."));
-        await Task.Delay(2000 * _probyPonowne);
-        if (!_zamierzony) await Uruchom(Ostatnie!, true);
+        finally { _queue.Release(); }
+        log(T($"Proces tunelu niespodziewanie się skończył. Łączę ponownie (próba {_restarts} z 3).", $"The tunnel process ended unexpectedly. Reconnecting (attempt {_restarts} of 3)."));
+        await Task.Delay(2000 * _restarts);
+        if (!_intentional) await Run(LastRequest!, true);
     }
 
-    /// <summary>Co sekunde z zegara okna. Zawieszony tunel konczy sam i laczy od nowa.</summary>
-    public void Tyknij()
+    /// <summary>Every second, from the window timer. Kills a hung tunnel on its own and connects it again.</summary>
+    public void Tick()
     {
-        if (Aktywny) Pomiar.Dodaj(Stan, Environment.TickCount64); else Pomiar.Wyczysc();
-        if (Usluga == null) ZapiszZmiane();
-        if (Usluga != null || Faza is not (Faza.Laczenie or Faza.Polaczony or Faza.NieOdpowiada)) return;   // w usludze pilnuje tego ona
-        bool laczenie = Faza == Faza.Laczenie;   // szukanie adresu serwera moze trwac dlugo i bez meldunkow
-        int c = Interlocked.Increment(ref _cisza);
-        if (!laczenie && c == CiszaPrzedAlarmem) Faza = Faza.NieOdpowiada;
-        if (c != (laczenie ? CiszaPrzyLaczeniu : 2 * CiszaPrzedAlarmem) || _proces is not { } p) return;
-        dziennik(laczenie ? T("Łączenie utknęło, kończę je siłą i próbuję od nowa.", "Connecting is stuck; killing it and trying again.")
+        if (IsActive) Meter.Add(State, Environment.TickCount64); else Meter.Clear();
+        if (Service == null) LogChange();
+        if (Service != null || Phase is not (TunnelPhase.Connecting or TunnelPhase.Connected or TunnelPhase.NotResponding)) return;   // in the service, the service watches this
+        bool connecting = Phase == TunnelPhase.Connecting;   // resolving the server address may take long and sends no reports
+        int c = Interlocked.Increment(ref _silence);
+        if (!connecting && c == SilenceBeforeAlarm) Phase = TunnelPhase.NotResponding;
+        if (c != (connecting ? SilenceWhileConnecting : 2 * SilenceBeforeAlarm) || _process is not { } p) return;
+        log(connecting ? T("Łączenie utknęło, kończę je siłą i próbuję od nowa.", "Connecting is stuck; killing it and trying again.")
             : T("Tunel nie odpowiada od pół minuty, kończę go siłą i łączę od nowa.", "The tunnel has not responded for half a minute; killing it and connecting again."));
         Task.Run(() =>
         {
-            if (Volatile.Read(ref _cisza) >= c && ReferenceEquals(p, _proces)) Ubijanie.Zabij(p.Id, 5000);   // mogl sie wlasnie odezwac; dalej poprowadzi Zakonczony()
+            if (Volatile.Read(ref _silence) >= c && ReferenceEquals(p, _process)) ProcessKiller.Kill(p.Id, 5000);   // it may have just responded; OnExited() takes it from here
         });
     }
 
-    /// <summary>Do dziennika trafia kazda utrata i powrot odpowiedzi serwera. Zapisuje ten, kto prowadzi tunel: okno albo usluga.</summary>
-    private void ZapiszZmiane()
+    /// <summary>Every loss and return of the server goes to the log. Whoever runs the tunnel writes it: the window or the service.</summary>
+    private void LogChange()
     {
-        if (!Aktywny) { _potwierdzony = _milczal = false; return; }
-        Widok w = Widok;
-        if (w == Widok.NieOdpowiada && !_milczal)
+        if (!IsActive) { _confirmed = _wasSilent = false; return; }
+        TunnelView w = View;
+        if (w == TunnelView.NotResponding && !_wasSilent)
         {
-            _milczal = true;
-            dziennik(T("Serwer nie odpowiada", "The server is not responding") + (Stan is { Milczy.Length: > 0 } s ? $": {s.Milczy}." : "."));
+            _wasSilent = true;
+            log(T("Serwer nie odpowiada", "The server is not responding") + (State is { SilentServer.Length: > 0 } s ? $": {s.SilentServer}." : "."));
         }
-        else if (w == Widok.Polaczony && (_milczal || !_potwierdzony))
+        else if (w == TunnelView.Connected && (_wasSilent || !_confirmed))
         {
-            dziennik(_potwierdzony ? T("Serwer znowu odpowiada.", "The server is responding again.") : T("Serwer odpowiedział, połączenie potwierdzone.", "The server replied, connection confirmed."));
-            (_potwierdzony, _milczal) = (true, false);
+            log(_confirmed ? T("Serwer znowu odpowiada.", "The server is responding again.") : T("Serwer odpowiedział, połączenie potwierdzone.", "The server replied, connection confirmed."));
+            (_confirmed, _wasSilent) = (true, false);
         }
     }
 
-    /// <param name="sila">Bez czekania na grzeczne zamkniecie.</param>
-    public async Task Rozlacz(bool sila)
+    /// <param name="force">Without waiting for a clean shutdown.</param>
+    public async Task Disconnect(bool force)
     {
-        if (Usluga is { } u)
+        if (Service is { } u)
         {
-            Faza = Faza.Rozlaczanie;
-            await Zlec(() => u.Rozlacz(Profil.Id, sila));
-            if (Faza == Faza.Rozlaczanie) (Faza, Stan, Blad) = (Faza.Rozlaczony, null, "");
+            Phase = TunnelPhase.Disconnecting;
+            await RunCommand(() => u.Disconnect(Profile.Id, force));
+            if (Phase == TunnelPhase.Disconnecting) (Phase, State, Error) = (TunnelPhase.Disconnected, null, "");
             return;
         }
-        _zamierzony = true;
-        if (sila && _proces is { } teraz) await Task.Run(() => Ubijanie.Zabij(teraz.Id, 5000));
-        await _kolejka.WaitAsync();
+        _intentional = true;
+        if (force && _process is { } now) await Task.Run(() => ProcessKiller.Kill(now.Id, 5000));
+        await _queue.WaitAsync();
         try
         {
-            Process? p = _proces;
-            _proces = null;
-            if (p == null) { Faza = Faza.Rozlaczony; Blad = ""; return; }
-            bool laczenie = Faza == Faza.Laczenie;
-            Faza = Faza.Rozlaczanie;
+            Process? p = _process;
+            _process = null;
+            if (p == null) { Phase = TunnelPhase.Disconnected; Error = ""; return; }
+            bool connecting = Phase == TunnelPhase.Connecting;
+            Phase = TunnelPhase.Disconnecting;
             await Task.Run(() =>
             {
-                if (!sila)
+                if (!force)
                 {
-                    // Przerwanie Windows w polowie zakladania karty zostawia po niej resztki, wiec wtedy czekamy dluzej.
+                    // Interrupting Windows halfway through creating an adapter leaves remains behind, so wait longer in that case.
                     try { p.StandardInput.WriteLine("stop"); p.StandardInput.Flush(); } catch (IOException) { }
-                    if (p.WaitForExit(laczenie ? 15_000 : 10_000)) sila = false;
+                    if (p.WaitForExit(connecting ? 15_000 : 10_000)) force = false;
                     else
                     {
-                        dziennik(T("Tunel nie zamknął się na czas, kończę go siłą.", "The tunnel did not close in time; killing it."));
-                        sila = true;
+                        log(T("Tunel nie zamknął się na czas, kończę go siłą.", "The tunnel did not close in time; killing it."));
+                        force = true;
                     }
                 }
-                if (sila && !Ubijanie.Zabij(p.Id, 5000))
-                    dziennik(T("UWAGA: procesu tunelu nie da się zakończyć, trzyma go sterownik. Próbuję usunąć samą kartę.", "WARNING: the tunnel process cannot be ended because the driver is holding it. Trying to remove just the adapter."));
-                Posprzataj(p);
+                if (force && !ProcessKiller.Kill(p.Id, 5000))
+                    log(T("UWAGA: procesu tunelu nie da się zakończyć, trzyma go sterownik. Próbuję usunąć samą kartę.", "WARNING: the tunnel process cannot be ended because the driver is holding it. Trying to remove just the adapter."));
+                CleanUp(p);
             });
-            Stan = null;
-            Blad = "";
-            Faza = Faza.Rozlaczony;
-            dziennik(sila ? T("Tunel zakończony siłą.", "Tunnel killed.") : T("Rozłączono.", "Disconnected."));
+            State = null;
+            Error = "";
+            Phase = TunnelPhase.Disconnected;
+            log(force ? T("Tunel zakończony siłą.", "Tunnel killed.") : T("Rozłączono.", "Disconnected."));
         }
-        finally { _kolejka.Release(); }
+        finally { _queue.Release(); }
     }
 
-    private void Posprzataj(Process p)
+    private void CleanUp(Process p)
     {
-        if (Profil.MaWireGuard && !Ubijanie.UsunPozostalaKarte(Karta, Enumerable.Range(0, TunelWg.Warianty).Select(i => TunelWg.IdKarty(Profil.Id, i))))
-            dziennik(T($"UWAGA: karta {Karta} została w Windows. Jeśli nie zniknie po chwili, pomoże tylko restart komputera.", $"WARNING: the adapter {Karta} was left in Windows. If it does not disappear soon, only restarting the computer will help."));
-        if (Ostatnie?.Vxlan != null) SystemSieci.UsunRegule();
+        if (Profile.HasWireGuard && !ProcessKiller.RemoveLeftoverAdapter(Adapter, Enumerable.Range(0, WireGuardTunnel.IdVariants).Select(i => WireGuardTunnel.AdapterId(Profile.Id, i))))
+            log(T($"UWAGA: karta {Adapter} została w Windows. Jeśli nie zniknie po chwili, pomoże tylko restart komputera.", $"WARNING: the adapter {Adapter} was left in Windows. If it does not disappear soon, only restarting the computer will help."));
+        if (LastRequest?.Vxlan != null) WindowsNetwork.RemoveFirewallRule();
         p.Dispose();
     }
 }

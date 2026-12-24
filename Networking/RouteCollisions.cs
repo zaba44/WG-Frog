@@ -3,95 +3,95 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
-namespace FrogVXLAN.Siec;
+namespace FrogVXLAN.Networking;
 
-public enum Wlasciciel { Frog, AplikacjaWireGuard, InnyTunel, SiecLokalna }
+public enum NetworkOwner { Frog, WireGuardApp, OtherTunnel, LocalNetwork }
 
-/// <summary>Siec, ktora Windows juz kieruje na jakas karte.</summary>
-public sealed record SiecZajeta(IPNetwork Siec, string Karta, Wlasciciel Kto);
+/// <summary>A network Windows already routes to some adapter.</summary>
+public sealed record OccupiedNetwork(IPNetwork Network, string Adapter, NetworkOwner Owner);
 
-public sealed record Kolizja(IPNetwork Nowa, SiecZajeta Zajeta)
+public sealed record RouteCollision(IPNetwork New, OccupiedNetwork Occupied)
 {
-    public bool DaSieRozlaczyc => Zajeta.Kto is Wlasciciel.Frog or Wlasciciel.AplikacjaWireGuard;
+    public bool CanDisconnect => Occupied.Owner is NetworkOwner.Frog or NetworkOwner.WireGuardApp;
 
-    private string Gdzie => Zajeta.Kto switch
+    private string Where => Occupied.Owner switch
     {
-        Wlasciciel.Frog => T($"tunel „{Kolizje.BezPrzedrostka(Zajeta.Karta)}”", $"the tunnel “{Kolizje.BezPrzedrostka(Zajeta.Karta)}”"),
-        Wlasciciel.AplikacjaWireGuard => T($"tunel „{Zajeta.Karta}” z aplikacji WireGuard", $"the WireGuard app tunnel “{Zajeta.Karta}”"),
-        Wlasciciel.InnyTunel => T($"połączenie „{Zajeta.Karta}”", $"the connection “{Zajeta.Karta}”"),
-        _ => T($"sieć lokalna na karcie „{Zajeta.Karta}”", $"the local network on “{Zajeta.Karta}”"),
+        NetworkOwner.Frog => T($"tunel „{RouteCollisions.WithoutPrefix(Occupied.Adapter)}”", $"the tunnel “{RouteCollisions.WithoutPrefix(Occupied.Adapter)}”"),
+        NetworkOwner.WireGuardApp => T($"tunel „{Occupied.Adapter}” z aplikacji WireGuard", $"the WireGuard app tunnel “{Occupied.Adapter}”"),
+        NetworkOwner.OtherTunnel => T($"połączenie „{Occupied.Adapter}”", $"the connection “{Occupied.Adapter}”"),
+        _ => T($"sieć lokalna na karcie „{Occupied.Adapter}”", $"the local network on “{Occupied.Adapter}”"),
     };
 
-    public bool ZSieciaLokalna => Zajeta.Kto == Wlasciciel.SiecLokalna;
+    public bool WithLocalNetwork => Occupied.Owner == NetworkOwner.LocalNetwork;
 
-    public string Opis =>
-        Nowa == Zajeta.Siec && ZSieciaLokalna ? T($"{Nowa}: tę samą sieć ma też karta „{Zajeta.Karta}”. Pierwszeństwo ma tunel.", $"{Nowa}: the adapter “{Zajeta.Karta}” has the same network. The tunnel takes priority.")
-        : Nowa == Zajeta.Siec ? T($"{Nowa}: tę samą sieć ma już {Gdzie}. Nie wiadomo, którędy poszedłby ruch.", $"{Nowa}: {Gdzie} already has the same network. It is unclear which way the traffic would go.")
-        : Zajeta.Siec.Zawiera(Nowa) ? T($"{Nowa}: leży w sieci {Zajeta.Siec}, którą ma {Gdzie}. Nowy tunel przejąłby tę część.", $"{Nowa}: is part of {Zajeta.Siec}, which belongs to {Gdzie}. The new tunnel would take over this part.")
-        : T($"{Nowa}: obejmuje sieć {Zajeta.Siec}, którą ma {Gdzie}. Ta część zostałaby tam, reszta poszłaby nowym tunelem.", $"{Nowa}: contains {Zajeta.Siec}, which belongs to {Gdzie}. That part would stay there and the rest would use the new tunnel.");
+    public string Description =>
+        New == Occupied.Network && WithLocalNetwork ? T($"{New}: tę samą sieć ma też karta „{Occupied.Adapter}”. Pierwszeństwo ma tunel.", $"{New}: the adapter “{Occupied.Adapter}” has the same network. The tunnel takes priority.")
+        : New == Occupied.Network ? T($"{New}: tę samą sieć ma już {Where}. Nie wiadomo, którędy poszedłby ruch.", $"{New}: {Where} already has the same network. It is unclear which way the traffic would go.")
+        : Occupied.Network.ContainsNetwork(New) ? T($"{New}: leży w sieci {Occupied.Network}, którą ma {Where}. Nowy tunel przejąłby tę część.", $"{New}: is part of {Occupied.Network}, which belongs to {Where}. The new tunnel would take over this part.")
+        : T($"{New}: obejmuje sieć {Occupied.Network}, którą ma {Where}. Ta część zostałaby tam, reszta poszłaby nowym tunelem.", $"{New}: contains {Occupied.Network}, which belongs to {Where}. That part would stay there and the rest would use the new tunnel.");
 
-    /// <summary>To samo jako zwykla informacja, gdy uzytkownik sam tak wybral.</summary>
-    public string Informacja =>
-        Nowa == Zajeta.Siec || Zajeta.Siec.Zawiera(Nowa) ? T($"{Nowa} idzie przez tunel, choć jest też na karcie „{Zajeta.Karta}”.", $"{Nowa} goes through the tunnel, although it is also on “{Zajeta.Karta}”.")
-        : T($"{Nowa} idzie przez tunel, a {Zajeta.Siec} zostaje na karcie „{Zajeta.Karta}”.", $"{Nowa} goes through the tunnel, while {Zajeta.Siec} stays on “{Zajeta.Karta}”.");
+    /// <summary>The same as plain information, when the user chose it.</summary>
+    public string Notice =>
+        New == Occupied.Network || Occupied.Network.ContainsNetwork(New) ? T($"{New} idzie przez tunel, choć jest też na karcie „{Occupied.Adapter}”.", $"{New} goes through the tunnel, although it is also on “{Occupied.Adapter}”.")
+        : T($"{New} idzie przez tunel, a {Occupied.Network} zostaje na karcie „{Occupied.Adapter}”.", $"{New} goes through the tunnel, while {Occupied.Network} stays on “{Occupied.Adapter}”.");
 
     /// <summary>
-    /// Pod tym kluczem tunel pamieta zgode "cala siec przez tunel". Siec z routerem albo DNS tego komputera to inna sytuacja
-    /// (ktos trafil do cudzej sieci o tych samych adresach), wiec ma osobna zgode. Null = z innym tunelem, tego nie zapamietujemy.
+    /// The key under which a tunnel remembers the consent "whole network through the tunnel". A network with this computer's router or DNS is
+    /// a different situation (someone joined a foreign network with the same addresses), so it needs its own consent. Null = with another tunnel; that is not remembered.
     /// </summary>
-    public string? KluczZgody(IReadOnlySet<IPAddress> bramy) => !ZSieciaLokalna ? null : Nowa + (bramy.Any(b => Nowa.Contains(b)) ? "+router" : "");
+    public string? ConsentKey(IReadOnlySet<IPAddress> gateways) => !WithLocalNetwork ? null : New + (gateways.Any(b => New.Contains(b)) ? "+router" : "");
 }
 
-/// <summary>Czysta logika nachodzenia sieci oraz spis tego, co jest zajete w Windows.</summary>
-public static class Kolizje
+/// <summary>Pure logic of overlapping networks and a list of what is occupied in Windows.</summary>
+public static class RouteCollisions
 {
-    private const string Przedrostek = "Frog-";
+    private const string Prefix = "Frog-";
 
-    public static string BezPrzedrostka(string karta) => karta.StartsWith(Przedrostek) ? karta[Przedrostek.Length..] : karta;
+    public static string WithoutPrefix(string adapter) => adapter.StartsWith(Prefix) ? adapter[Prefix.Length..] : adapter;
 
-    public static List<Kolizja> Znajdz(IEnumerable<IPNetwork> nowe, IEnumerable<SiecZajeta> zajete)
+    public static List<RouteCollision> Find(IEnumerable<IPNetwork> fresh, IEnumerable<OccupiedNetwork> occupied)
     {
-        var lista = new List<Kolizja>();
-        SiecZajeta[] z = [.. zajete];
-        foreach (IPNetwork n in nowe.Distinct())
-            foreach (SiecZajeta s in z)
+        var list = new List<RouteCollision>();
+        OccupiedNetwork[] z = [.. occupied];
+        foreach (IPNetwork n in fresh.Distinct())
+            foreach (OccupiedNetwork s in z)
             {
-                if (!Sieci.Nachodzi(n, s.Siec)) continue;
-                // Caly internet w tunelu zawsze ustepuje dokladniejszym sieciom, wiec kloci sie tylko z drugim takim tunelem.
-                if (Sieci.Domyslna(n) != Sieci.Domyslna(s.Siec)) continue;
-                if (Sieci.Domyslna(n) && s.Kto == Wlasciciel.SiecLokalna) continue;
-                lista.Add(new Kolizja(n, s));
+                if (!IpNetworks.Overlap(n, s.Network)) continue;
+                // A full tunnel always gives way to more specific networks, so it collides only with another full tunnel.
+                if (IpNetworks.IsDefault(n) != IpNetworks.IsDefault(s.Network)) continue;
+                if (IpNetworks.IsDefault(n) && s.Owner == NetworkOwner.LocalNetwork) continue;
+                list.Add(new RouteCollision(n, s));
             }
-        return lista;
+        return list;
     }
 
-    /// <summary>Sieci z tabeli tras, bez wpisow technicznych i bez tych, ktore zawieraja sie w innych na tej samej karcie.</summary>
-    public static List<SiecZajeta> Zajete(params string[] pominKarty)
+    /// <summary>Networks from the routing table, without technical entries and without those contained in others on the same adapter.</summary>
+    public static List<OccupiedNetwork> Occupied(params string[] skipAdapters)
     {
-        var karty = new Dictionary<int, (string Nazwa, Wlasciciel Kto)>();
-        HashSet<string> uslugi = [.. TunelAplikacji.Dzialajace()];
+        var adapters = new Dictionary<int, (string Name, NetworkOwner Owner)>();
+        HashSet<string> services = [.. WireGuardAppTunnels.Running()];
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || pominKarty.Contains(ni.Name)) continue;
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || skipAdapters.Contains(ni.Name)) continue;
             bool wg = ni.Description.StartsWith("WireGuard", StringComparison.OrdinalIgnoreCase);
-            Wlasciciel kto = wg && ni.Name.StartsWith(Przedrostek) ? Wlasciciel.Frog
-                : wg && uslugi.Contains(ni.Name) ? Wlasciciel.AplikacjaWireGuard
+            NetworkOwner owner = wg && ni.Name.StartsWith(Prefix) ? NetworkOwner.Frog
+                : wg && services.Contains(ni.Name) ? NetworkOwner.WireGuardApp
                 : wg || ni.NetworkInterfaceType is NetworkInterfaceType.Ppp or NetworkInterfaceType.Tunnel
                     || ni.Description.Contains("Wintun", StringComparison.OrdinalIgnoreCase) || ni.Description.Contains("TAP-", StringComparison.OrdinalIgnoreCase)
-                    ? Wlasciciel.InnyTunel : Wlasciciel.SiecLokalna;
-            foreach (int i in Indeksy(ni)) karty[i] = (ni.Name, kto);
+                    ? NetworkOwner.OtherTunnel : NetworkOwner.LocalNetwork;
+            foreach (int i in InterfaceIndexes(ni)) adapters[i] = (ni.Name, owner);
         }
-        return Wybierz(Trasy.Wszystkie().Where(t => karty.ContainsKey(t.Interfejs)).Select(t => new SiecZajeta(t.Siec, karty[t.Interfejs].Nazwa, karty[t.Interfejs].Kto)));
+        return Select(RouteTable.ReadAll().Where(t => adapters.ContainsKey(t.Interface)).Select(t => new OccupiedNetwork(t.Network, adapters[t.Interface].Name, adapters[t.Interface].Owner)));
     }
 
-    public static List<SiecZajeta> Wybierz(IEnumerable<SiecZajeta> trasy) =>
-        [.. trasy.Where(t => !Techniczna(t.Siec)).GroupBy(t => t.Karta).SelectMany(g =>
+    public static List<OccupiedNetwork> Select(IEnumerable<OccupiedNetwork> routes) =>
+        [.. routes.Where(t => !IsTechnical(t.Network)).GroupBy(t => t.Adapter).SelectMany(g =>
         {
-            SiecZajeta[] s = [.. g.Distinct()];
-            return s.Where(a => !s.Any(b => b != a && !Sieci.Domyslna(b.Siec) && b.Siec.Zawiera(a.Siec)));
+            OccupiedNetwork[] s = [.. g.Distinct()];
+            return s.Where(a => !s.Any(b => b != a && !IpNetworks.IsDefault(b.Network) && b.Network.ContainsNetwork(a.Network)));
         })];
 
-    private static bool Techniczna(IPNetwork s)
+    private static bool IsTechnical(IPNetwork s)
     {
         byte[] b = s.BaseAddress.GetAddressBytes();
         if (s.BaseAddress.AddressFamily == AddressFamily.InterNetwork)
@@ -99,89 +99,89 @@ public static class Kolizje
         return b[0] == 0xFF || b[0] == 0xFE && (b[1] & 0xC0) == 0x80 || IPAddress.IsLoopback(s.BaseAddress);
     }
 
-    private static IEnumerable<int> Indeksy(NetworkInterface ni)
+    private static IEnumerable<int> InterfaceIndexes(NetworkInterface ni)
     {
-        int v4 = SystemSieci.IndeksIPv4(ni), v6 = 0;
+        int v4 = WindowsNetwork.IPv4Index(ni), v6 = 0;
         try { v6 = ni.GetIPProperties().GetIPv6Properties()?.Index ?? 0; }
         catch (NetworkInformationException) { }
         return new[] { v4, v6 }.Where(i => i != 0).Distinct();
     }
 
-    /// <summary>Kolizje tunelu, ktory dopiero ma sie polaczyc: jego tras oraz podsieci adresu, gdy zadna trasa jej nie obejmuje.</summary>
-    public static List<Kolizja> Nowego(List<IPNetwork> trasy, IPNetwork[] adresy, List<SiecZajeta> zajete) =>
-        Znajdz([.. trasy, .. adresy.Where(a => !trasy.Any(x => !Sieci.Domyslna(x) && x.Zawiera(a)))], zajete);
+    /// <summary>Collisions of a tunnel about to connect: of its routes, and of its address subnet when no route covers it.</summary>
+    public static List<RouteCollision> FindForNew(List<IPNetwork> routes, IPNetwork[] addresses, List<OccupiedNetwork> occupied) =>
+        Find([.. routes, .. addresses.Where(a => !routes.Any(x => !IpNetworks.IsDefault(x) && x.ContainsNetwork(a)))], occupied);
 
-    public static List<IPAddress> WybranePoprzednio(Profil p, IPNetwork[] kolidujace, IReadOnlySet<IPAddress> nietykalne) =>
-        [.. p.OstatnieAdresy.Select(IPAddress.Parse).Where(a => kolidujace.Any(s => s.Contains(a)) && !nietykalne.Contains(a))];
+    public static List<IPAddress> ChosenBefore(TunnelProfile p, IPNetwork[] colliding, IReadOnlySet<IPAddress> protectedAddresses) =>
+        [.. p.LastAddresses.Select(IPAddress.Parse).Where(a => colliding.Any(s => s.Contains(a)) && !protectedAddresses.Contains(a))];
 
-    /// <summary>Opis bledu dla adresow /32, ktore maja isc w tunel, albo null.</summary>
-    public static string? SprawdzAdresy(IEnumerable<IPAddress> lista, List<IPNetwork> trasy, IReadOnlySet<IPAddress> nietykalne, List<SiecZajeta> zajete)
+    /// <summary>An error description for the /32 addresses that should go through the tunnel, or null.</summary>
+    public static string? ValidateAddresses(IEnumerable<IPAddress> list, List<IPNetwork> routes, IReadOnlySet<IPAddress> protectedAddresses, List<OccupiedNetwork> occupied)
     {
-        foreach (IPAddress a in lista)
+        foreach (IPAddress a in list)
         {
-            if (nietykalne.Contains(a)) return T($"{a} to adres tego komputera albo jego routera lub serwera DNS. Po skierowaniu go w tunel mógłby zniknąć internet.", $"{a} is the address of this computer, its router or its DNS server. Sending it into the tunnel could cut off the internet.");
-            if (zajete.Find(s => Sieci.PojedynczyHost(s.Siec) && s.Siec.BaseAddress.Equals(a)) is { } z) return T($"{a} jest już kierowany na kartę „{z.Karta}”.", $"{a} is already routed to the adapter “{z.Karta}”.");
-            if (!trasy.Any(s => s.Contains(a))) return T($"{a} nie należy do AllowedIPs tego tunelu.", $"{a} is not in this tunnel's AllowedIPs.");
+            if (protectedAddresses.Contains(a)) return T($"{a} to adres tego komputera albo jego routera lub serwera DNS. Po skierowaniu go w tunel mógłby zniknąć internet.", $"{a} is the address of this computer, its router or its DNS server. Sending it into the tunnel could cut off the internet.");
+            if (occupied.Find(s => IpNetworks.IsSingleHost(s.Network) && s.Network.BaseAddress.Equals(a)) is { } z) return T($"{a} jest już kierowany na kartę „{z.Adapter}”.", $"{a} is already routed to the adapter “{z.Adapter}”.");
+            if (!routes.Any(s => s.Contains(a))) return T($"{a} nie należy do AllowedIPs tego tunelu.", $"{a} is not in this tunnel's AllowedIPs.");
         }
         return null;
     }
 
-    /// <summary>Oddziela pokrycia, na ktore uzytkownik juz sie zgodzil.</summary>
-    public static (List<Kolizja> Nowe, List<Kolizja> Zgodne) Podziel(IEnumerable<Kolizja> kolizje, IReadOnlyCollection<string> zgody, IReadOnlySet<IPAddress> bramy)
+    /// <summary>Separates the overlaps the user has already agreed to.</summary>
+    public static (List<RouteCollision> New, List<RouteCollision> Accepted) Split(IEnumerable<RouteCollision> collisions, IReadOnlyCollection<string> permissions, IReadOnlySet<IPAddress> gateways)
     {
-        ILookup<bool, Kolizja> l = kolizje.ToLookup(k => k.KluczZgody(bramy) is { } klucz && zgody.Contains(klucz));
+        ILookup<bool, RouteCollision> l = collisions.ToLookup(k => k.ConsentKey(gateways) is { } key && permissions.Contains(key));
         return ([.. l[false]], [.. l[true]]);
     }
 
-    /// <summary>Routery i serwery DNS zwyklych kart.</summary>
-    public static HashSet<IPAddress> Bramy(params string[] pominKarty) => Adresy(false, pominKarty);
+    /// <summary>Routers and DNS servers of regular adapters.</summary>
+    public static HashSet<IPAddress> Gateways(params string[] skipAdapters) => Addresses(false, skipAdapters);
 
-    /// <summary>Adresy, ktorych nie wolno skierowac w tunel: moje wlasne, bramy i serwery DNS zwyklych kart.</summary>
-    public static HashSet<IPAddress> Nietykalne(params string[] pominKarty) => Adresy(true, pominKarty);
+    /// <summary>Addresses that must not be routed into the tunnel: my own, and the gateways and DNS servers of regular adapters.</summary>
+    public static HashSet<IPAddress> ProtectedAddresses(params string[] skipAdapters) => Addresses(true, skipAdapters);
 
-    private static HashSet<IPAddress> Adresy(bool wlasne, string[] pominKarty)
+    private static HashSet<IPAddress> Addresses(bool own, string[] skipAdapters)
     {
-        var zbior = new HashSet<IPAddress>();
+        var set = new HashSet<IPAddress>();
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (ni.OperationalStatus != OperationalStatus.Up || pominKarty.Contains(ni.Name)) continue;
+            if (ni.OperationalStatus != OperationalStatus.Up || skipAdapters.Contains(ni.Name)) continue;
             IPInterfaceProperties w = ni.GetIPProperties();
-            if (wlasne) zbior.UnionWith(w.UnicastAddresses.Select(a => a.Address));
-            zbior.UnionWith(w.GatewayAddresses.Select(a => a.Address));
-            if (w.GatewayAddresses.Count > 0) zbior.UnionWith(w.DnsAddresses);
+            if (own) set.UnionWith(w.UnicastAddresses.Select(a => a.Address));
+            set.UnionWith(w.GatewayAddresses.Select(a => a.Address));
+            if (w.GatewayAddresses.Count > 0) set.UnionWith(w.DnsAddresses);
         }
-        zbior.Remove(IPAddress.Any);
-        zbior.Remove(IPAddress.IPv6Any);
-        return zbior;
+        set.Remove(IPAddress.Any);
+        set.Remove(IPAddress.IPv6Any);
+        return set;
     }
 
     /// <summary>
-    /// Zastepuje kolidujace sieci pojedynczymi adresami. Dokladniejsza trasa /32 wygrywa z cala siecia drugiego tunelu,
-    /// wiec oba moga dzialac naraz. Adres spoza AllowedIPs jest bledem, bo WireGuard i tak by go nie przepuscil.
+    /// Replaces the colliding networks with single addresses. A more specific /32 route beats the whole network of the other tunnel,
+    /// so both can work at the same time. An address outside AllowedIPs is an error, because WireGuard would not let it through anyway.
     /// </summary>
-    public static List<IPNetwork> Zawez(IReadOnlyCollection<IPNetwork> trasy, IEnumerable<IPNetwork> kolidujace, IEnumerable<IPAddress> hosty)
+    public static List<IPNetwork> Narrow(IReadOnlyCollection<IPNetwork> routes, IEnumerable<IPNetwork> colliding, IEnumerable<IPAddress> hosts)
     {
-        HashSet<IPNetwork> zle = [.. kolidujace];
-        List<IPNetwork> wynik = [.. trasy.Where(t => !zle.Contains(t))];
-        foreach (IPAddress h in hosty)
+        HashSet<IPNetwork> excluded = [.. colliding];
+        List<IPNetwork> result = [.. routes.Where(t => !excluded.Contains(t))];
+        foreach (IPAddress h in hosts)
         {
-            if (!trasy.Any(t => t.Contains(h))) throw new FormatException(T($"Adres {h} nie należy do AllowedIPs tego tunelu.", $"The address {h} is not in this tunnel's AllowedIPs."));
-            wynik.Add(Sieci.Host(h));
+            if (!routes.Any(t => t.Contains(h))) throw new FormatException(T($"Adres {h} nie należy do AllowedIPs tego tunelu.", $"The address {h} is not in this tunnel's AllowedIPs."));
+            result.Add(IpNetworks.Host(h));
         }
-        return [.. wynik.Distinct()];
+        return [.. result.Distinct()];
     }
 
-    /// <summary>Co wpisac jako propozycje: serwery DNS i router z kolidujacych sieci, o ile nie sa zajete.</summary>
-    public static List<IPAddress> Zaproponuj(IEnumerable<IPNetwork> kolidujace, IEnumerable<IPAddress> znane, ISet<IPAddress> nietykalne, IEnumerable<SiecZajeta> zajete)
+    /// <summary>What to suggest: DNS servers and the router from the colliding networks, unless they are occupied.</summary>
+    public static List<IPAddress> Suggest(IEnumerable<IPNetwork> colliding, IEnumerable<IPAddress> known, ISet<IPAddress> protectedAddresses, IEnumerable<OccupiedNetwork> occupied)
     {
-        HashSet<IPAddress> hosty = [.. zajete.Where(z => Sieci.PojedynczyHost(z.Siec)).Select(z => z.Siec.BaseAddress)];
-        IPAddress[] zn = [.. znane];
-        var wynik = new List<IPAddress>();
-        foreach (IPNetwork s in kolidujace.Distinct().Where(s => !Sieci.Domyslna(s)))
+        HashSet<IPAddress> hosts = [.. occupied.Where(z => IpNetworks.IsSingleHost(z.Network)).Select(z => z.Network.BaseAddress)];
+        IPAddress[] knownList = [.. known];
+        var result = new List<IPAddress>();
+        foreach (IPNetwork s in colliding.Distinct().Where(s => !IpNetworks.IsDefault(s)))
         {
-            IPAddress[] w = [.. zn.Where(s.Contains)];
-            wynik.AddRange((w.Length > 0 ? w : [Sieci.Pierwszy(s)]).Where(a => !nietykalne.Contains(a) && !hosty.Contains(a)));
+            IPAddress[] w = [.. knownList.Where(s.Contains)];
+            result.AddRange((w.Length > 0 ? w : [IpNetworks.FirstHost(s)]).Where(a => !protectedAddresses.Contains(a) && !hosts.Contains(a)));
         }
-        return [.. wynik.Distinct()];
+        return [.. result.Distinct()];
     }
 }

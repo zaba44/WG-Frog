@@ -3,160 +3,160 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 using FrogVXLAN.WireGuard;
 
-namespace FrogVXLAN.Procesy;
+namespace FrogVXLAN.Processes;
 
-/// <summary>Polecenie dla procesu tunelu. Idzie potokiem, nie wierszem polecen, bo zawiera klucz prywatny.</summary>
-public sealed class Zlecenie
+/// <summary>The request for a tunnel process. It goes through a pipe, not the command line, because it contains the private key.</summary>
+public sealed class WorkerRequest
 {
-    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
+    [JsonPropertyName("Nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("Id")] public Guid Id { get; set; }
     [JsonPropertyName("WireGuard")] public string WireGuard { get; set; } = "";
-    [JsonPropertyName("Trasy")] public List<string> Trasy { get; set; } = [];
-    [JsonPropertyName("AdresyJakoHost")] public bool AdresyJakoHost { get; set; }
+    [JsonPropertyName("Trasy")] public List<string> Routes { get; set; } = [];
+    [JsonPropertyName("AdresyJakoHost")] public bool AddressesAsHosts { get; set; }
     [JsonPropertyName("Dns")] public bool Dns { get; set; }
-    [JsonPropertyName("Angielski")] public bool Angielski { get; set; }
-    [JsonPropertyName("Vxlan")] public Konfiguracja? Vxlan { get; set; }
+    [JsonPropertyName("Angielski")] public bool IsEnglish { get; set; }
+    [JsonPropertyName("Vxlan")] public VxlanSettings? Vxlan { get; set; }
 }
 
-public sealed class Meldunek
+public sealed class WorkerReport
 {
-    [JsonPropertyName("Dziennik")] public string? Dziennik { get; set; }
-    [JsonPropertyName("Blad")] public string? Blad { get; set; }
+    [JsonPropertyName("Dziennik")] public string? Log { get; set; }
+    [JsonPropertyName("Blad")] public string? Error { get; set; }
 
-    /// <summary>Stanu nie dalo sie odczytac. To nie jest znak zycia tunelu.</summary>
-    [JsonPropertyName("BladStanu")] public string? BladStanu { get; set; }
-    [JsonPropertyName("Stan")] public StanTunelu? Stan { get; set; }
+    /// <summary>The status could not be read. This is not a sign of life from the tunnel.</summary>
+    [JsonPropertyName("BladStanu")] public string? StatusError { get; set; }
+    [JsonPropertyName("Stan")] public TunnelStatus? Status { get; set; }
 }
 
-public sealed class StanTunelu
+public sealed class TunnelStatus
 {
-    [JsonPropertyName("KluczPubliczny")] public string KluczPubliczny { get; set; } = "";
+    [JsonPropertyName("KluczPubliczny")] public string PublicKey { get; set; } = "";
     [JsonPropertyName("Mtu")] public int Mtu { get; set; }
-    [JsonPropertyName("Wyslane")] public long Wyslane { get; set; }
-    [JsonPropertyName("Odebrane")] public long Odebrane { get; set; }
+    [JsonPropertyName("Wyslane")] public long Sent { get; set; }
+    [JsonPropertyName("Odebrane")] public long Received { get; set; }
 
-    /// <summary>Sekundy od ostatniego uzgodnienia, null = jeszcze nie bylo.</summary>
-    [JsonPropertyName("Uzgodnienie")] public long? Uzgodnienie { get; set; }
+    /// <summary>Seconds since the last handshake, null = none yet.</summary>
+    [JsonPropertyName("Uzgodnienie")] public long? Handshake { get; set; }
 
-    /// <summary>Serwer, ktory nie odpowiada na wysylane dane, i od ilu sekund. Puste = zaden.</summary>
-    [JsonPropertyName("Milczy")] public string Milczy { get; set; } = "";
-    [JsonPropertyName("Cisza")] public long Cisza { get; set; }
+    /// <summary>The server that does not reply to the data being sent, and for how many seconds. Empty = none.</summary>
+    [JsonPropertyName("Milczy")] public string SilentServer { get; set; } = "";
+    [JsonPropertyName("Cisza")] public long SilentSeconds { get; set; }
 
-    /// <summary>Pozostale serwery tego tunelu odpowiadaja.</summary>
-    [JsonPropertyName("InneOdpowiadaja")] public bool InneOdpowiadaja { get; set; }
+    /// <summary>The other servers of this tunnel do reply.</summary>
+    [JsonPropertyName("InneOdpowiadaja")] public bool OthersReply { get; set; }
 
 
     [JsonPropertyName("Vxlan")] public string? Vxlan { get; set; }
     [JsonPropertyName("VxlanMtu")] public int VxlanMtu { get; set; }
-    [JsonPropertyName("VxlanDziala")] public bool VxlanDziala { get; set; }
-    [JsonPropertyName("VxlanAdres")] public string VxlanAdres { get; set; } = "";
-    [JsonPropertyName("VxlanLiczniki")] public string VxlanLiczniki { get; set; } = "";
+    [JsonPropertyName("VxlanDziala")] public bool VxlanWorks { get; set; }
+    [JsonPropertyName("VxlanAdres")] public string VxlanAddress { get; set; } = "";
+    [JsonPropertyName("VxlanLiczniki")] public string VxlanCounters { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(Zlecenie))]
-[JsonSerializable(typeof(Meldunek))]
-internal sealed partial class Wiadomosci : JsonSerializerContext;
+[JsonSerializable(typeof(WorkerRequest))]
+[JsonSerializable(typeof(WorkerReport))]
+internal sealed partial class WorkerJson : JsonSerializerContext;
 
 /// <summary>
-/// Strona procesu potomnego: jeden proces = jeden tunel. Windows usuwa karte WireGuard razem z procesem, ktory ja zalozyl,
-/// wiec zawieszony tunel mozna zawsze zakonczyc, nie ruszajac okna ani pozostalych tuneli.
+/// The child process side: one process = one tunnel. Windows removes a WireGuard adapter together with the process that created it,
+/// so a hung tunnel can always be ended without touching the window or the other tunnels.
 /// </summary>
-internal static class Pracownik
+internal static class TunnelWorker
 {
     public const string Argument = "--tunel";
 
-    /// <summary>Tyle ma sprzatanie, potem proces konczy sie sam, na sile.</summary>
-    private const int CzasNaSprzatanie = 8000;
+    /// <summary>The time allowed for cleaning up; after that the process kills itself.</summary>
+    private const int CleanupTimeout = 8000;
 
-    private static readonly Lock Wyjscie = new();
-    private static StreamWriter _okno = StreamWriter.Null;
+    private static readonly Lock OutputLock = new();
+    private static StreamWriter _window = StreamWriter.Null;
 
-    private static void Wyslij(Meldunek m)
+    private static void Send(WorkerReport m)
     {
-        try { lock (Wyjscie) _okno.WriteLine(JsonSerializer.Serialize(m, Wiadomosci.Default.Meldunek)); }
-        catch (IOException) { /* okno zniklo - koniec wejscia zaraz nas zatrzyma */ }
+        try { lock (OutputLock) _window.WriteLine(JsonSerializer.Serialize(m, WorkerJson.Default.WorkerReport)); }
+        catch (IOException) { /* the window is gone; the end of input will stop us in a moment */ }
     }
 
-    public static int Uruchom()
+    public static int Run()
     {
         var utf = new UTF8Encoding(false);
-        _okno = new StreamWriter(Console.OpenStandardOutput(), utf) { AutoFlush = true };
-        using var wejscie = new StreamReader(Console.OpenStandardInput(), utf);
-        TunelWg? wg = null;
-        Polaczenie? vxlan = null;
-        using var koniec = new ManualResetEventSlim();
-        int wynik = 0;
+        _window = new StreamWriter(Console.OpenStandardOutput(), utf) { AutoFlush = true };
+        using var input = new StreamReader(Console.OpenStandardInput(), utf);
+        WireGuardTunnel? wg = null;
+        VxlanConnection? vxlan = null;
+        using var stop = new ManualResetEventSlim();
+        int result = 0;
         try
         {
-            Zlecenie z = JsonSerializer.Deserialize(wejscie.ReadLine() ?? throw new InvalidOperationException(T("Brak zlecenia.", "No task given.")), Wiadomosci.Default.Zlecenie)!;
-            Angielski = z.Angielski;
-            void Dziennik(string t) => Wyslij(new Meldunek { Dziennik = t });
+            WorkerRequest z = JsonSerializer.Deserialize(input.ReadLine() ?? throw new InvalidOperationException(T("Brak zlecenia.", "No task given.")), WorkerJson.Default.WorkerRequest)!;
+            IsEnglish = z.IsEnglish;
+            void Log(string t) => Send(new WorkerReport { Log = t });
 
             if (z.WireGuard.Length > 0)
-                wg = new TunelWg(z.Nazwa, z.Id, KonfiguracjaWg.Parsuj(z.WireGuard), [.. z.Trasy.Select(IPNetwork.Parse)], z.AdresyJakoHost, z.Dns, Dziennik);
-            if (z.Vxlan != null) vxlan = new Polaczenie(z.Vxlan, Dziennik, wg?.Indeks);
+                wg = new WireGuardTunnel(z.Name, z.Id, WireGuardConfig.Parse(z.WireGuard), [.. z.Routes.Select(IPNetwork.Parse)], z.AddressesAsHosts, z.Dns, Log);
+            if (z.Vxlan != null) vxlan = new VxlanConnection(z.Vxlan, Log, wg?.Index);
 
-            var melduj = new Thread(() => Melduj(wg, vxlan, koniec)) { IsBackground = true, Name = "Stan" };
-            melduj.Start();
-            wejscie.ReadLine();   // "stop" albo koniec potoku, czyli okno programu zniklo
+            var reporter = new Thread(() => SendReport(wg, vxlan, stop)) { IsBackground = true, Name = "Status" };
+            reporter.Start();
+            input.ReadLine();   // "stop" or the end of the pipe, meaning the program window is gone
         }
         catch (Exception e)
         {
-            Wyslij(new Meldunek { Blad = e.Message });
-            wynik = 1;
+            Send(new WorkerReport { Error = e.Message });
+            result = 1;
         }
-        koniec.Set();
-        new Thread(() => { Thread.Sleep(CzasNaSprzatanie); System.Diagnostics.Process.GetCurrentProcess().Kill(); }) { IsBackground = true }.Start();
+        stop.Set();
+        new Thread(() => { Thread.Sleep(CleanupTimeout); System.Diagnostics.Process.GetCurrentProcess().Kill(); }) { IsBackground = true }.Start();
         try
         {
             vxlan?.Dispose();
             wg?.Dispose();
         }
-        catch (Exception e) { Wyslij(new Meldunek { Dziennik = T("BŁĄD przy rozłączaniu: ", "ERROR while disconnecting: ") + e.Message }); }
-        return wynik;
+        catch (Exception e) { Send(new WorkerReport { Log = T("BŁĄD przy rozłączaniu: ", "ERROR while disconnecting: ") + e.Message }); }
+        return result;
     }
 
-    /// <summary>Co sekunde. Cisza z tej petli jest dla okna znakiem, ze tunel sie zawiesil.</summary>
-    private static void Melduj(TunelWg? wg, Polaczenie? vxlan, ManualResetEventSlim koniec)
+    /// <summary>Every second. Silence from this loop tells the window that the tunnel hangs.</summary>
+    private static void SendReport(WireGuardTunnel? wg, VxlanConnection? vxlan, ManualResetEventSlim stop)
     {
         do
         {
             try
             {
-                var s = new StanTunelu();
+                var s = new TunnelStatus();
                 if (wg != null)
                 {
-                    List<StanWezla> w = wg.Stan();
-                    s.KluczPubliczny = wg.KluczPubliczny;
+                    List<PeerStatus> w = wg.ReadStatus();
+                    s.PublicKey = wg.PublicKey;
                     s.Mtu = wg.Mtu;
-                    s.Wyslane = w.Sum(x => x.Wyslane);
-                    s.Odebrane = w.Sum(x => x.Odebrane);
-                    if (w.Max(x => x.Uzgodnienie) is { } u) s.Uzgodnienie = Math.Max(0, (long)(DateTime.UtcNow - u).TotalSeconds);
-                    if (wg.Milczacy(w) is { } m) (s.Milczy, s.Cisza, s.InneOdpowiadaja) = m;
+                    s.Sent = w.Sum(x => x.Sent);
+                    s.Received = w.Sum(x => x.Received);
+                    if (w.Max(x => x.Handshake) is { } u) s.Handshake = Math.Max(0, (long)(DateTime.UtcNow - u).TotalSeconds);
+                    if (wg.FindSilentPeer(w) is { } m) (s.SilentServer, s.SilentSeconds, s.OthersReply) = m;
                 }
                 if (vxlan != null)
                 {
                     s.VxlanMtu = vxlan.Mtu;
-                    StanPolaczenia p;
-                    // Klopot z sama karta VXLAN nie moze wygladac jak martwy tunel WireGuard, bo okno polaczyloby go od nowa.
-                    try { p = vxlan.Sprawdz(); }
-                    catch (Exception e) when (wg != null && !koniec.IsSet) { p = new(e.Message, false, ""); }
-                    Liczniki l = vxlan.Liczniki;
-                    s.Vxlan = p.Tekst;
-                    s.VxlanDziala = p.Dziala;
-                    s.VxlanAdres = p.AdresKarty;
-                    s.VxlanLiczniki = T($"wysłane {l.RamkiWyslane:N0}, odebrane {l.RamkiOdebrane:N0}, odrzucone {l.OdrzuconeObcyAdres + l.OdrzuconeObceVni + l.OdrzuconeUszkodzone:N0}, błędy {l.BledyWysylania + l.BledyKarty:N0}", $"sent {l.RamkiWyslane:N0}, received {l.RamkiOdebrane:N0}, rejected {l.OdrzuconeObcyAdres + l.OdrzuconeObceVni + l.OdrzuconeUszkodzone:N0}, errors {l.BledyWysylania + l.BledyKarty:N0}");
-                    if (wg == null) (s.Wyslane, s.Odebrane) = (l.BajtyWyslane, l.BajtyOdebrane);
+                    VxlanStatus p;
+                    // Trouble with the VXLAN adapter alone must not look like a dead WireGuard tunnel, because the window would reconnect it.
+                    try { p = vxlan.Check(); }
+                    catch (Exception e) when (wg != null && !stop.IsSet) { p = new(e.Message, false, ""); }
+                    TunnelCounters l = vxlan.Counters;
+                    s.Vxlan = p.Text;
+                    s.VxlanWorks = p.Works;
+                    s.VxlanAddress = p.AdapterAddress;
+                    s.VxlanCounters = T($"wysłane {l.FramesSent:N0}, odebrane {l.FramesReceived:N0}, odrzucone {l.RejectedForeignAddress + l.RejectedForeignVni + l.RejectedDamaged:N0}, błędy {l.SendErrors + l.AdapterErrors:N0}", $"sent {l.FramesSent:N0}, received {l.FramesReceived:N0}, rejected {l.RejectedForeignAddress + l.RejectedForeignVni + l.RejectedDamaged:N0}, errors {l.SendErrors + l.AdapterErrors:N0}");
+                    if (wg == null) (s.Sent, s.Received) = (l.BytesSent, l.BytesReceived);
                 }
-                Wyslij(new Meldunek { Stan = s });
+                Send(new WorkerReport { Status = s });
             }
-            catch (Exception e) when (!koniec.IsSet) { Wyslij(new Meldunek { BladStanu = e.Message }); }
+            catch (Exception e) when (!stop.IsSet) { Send(new WorkerReport { StatusError = e.Message }); }
             catch { return; }
         }
-        while (!koniec.Wait(1000));
+        while (!stop.Wait(1000));
     }
 }

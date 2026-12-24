@@ -4,256 +4,256 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 
 namespace FrogVXLAN.WireGuard;
 
-public sealed record StanWezla(string Klucz, long Wyslane, long Odebrane, DateTime? Uzgodnienie, IPEndPoint? Endpoint, List<IPNetwork> AllowedIPs, int Keepalive);
+public sealed record PeerStatus(string Key, long Sent, long Received, DateTime? Handshake, IPEndPoint? Endpoint, List<IPNetwork> AllowedIPs, int Keepalive);
 
 /// <summary>
-/// Cienka nakladka na wireguard.dll (tylko udokumentowane API). Nie otwieramy tu kart innych programow i nie ruszamy
-/// sterownika, bo jest wspolny z aplikacja WireGuard.
+/// A thin wrapper around wireguard.dll (documented API only). It does not open adapters of other programs and does not touch
+/// the driver, because it is shared with the WireGuard app.
 /// </summary>
 public sealed unsafe class WireGuardNt : IDisposable
 {
-    public const int WersjaSterownika = 0x00010001;   // 1.1, razem z plikami w folderze "sterownik"
+    public const int DriverVersion = 0x00010001;   // 1.1, together with the files in the "sterownik" folder
 
-    // Uklad struktur z wireguard.h (wyrownanie do 8 bajtow, taki sam w x86, x64 i arm64)
-    public const int RozmiarInterfejsu = 80, RozmiarWezla = 136, RozmiarAllowedIp = 24;
+    // Structure layout from wireguard.h (8-byte alignment, the same on x86, x64 and arm64)
+    public const int InterfaceSize = 80, PeerSize = 136, AllowedIpSize = 24;
     private const int ERROR_MORE_DATA = 234;
 
     /// <summary>
-    /// WireGuard uzgadnia klucze dopiero, gdy ma co wyslac, wiec tunel bez PersistentKeepalive milczalby i nie wiadomo, czy dziala.
-    /// Do pierwszego uzgodnienia wysyla wiec puste pakiety co tyle sekund (pierwszy od razu), potem TunelWg to wylacza.
+    /// WireGuard starts a handshake only when it has something to send, so a tunnel without PersistentKeepalive would stay silent and nobody would know whether it works.
+    /// Until the first handshake it therefore sends empty packets every this many seconds (the first one at once); then WireGuardTunnel turns that off.
     /// </summary>
-    public const int Pobudka = 25;
+    public const int WakeKeepalive = 25;
 
-    private static readonly Lock Blokada = new();
+    private static readonly Lock LoadLock = new();
     private static nint _dll;
-    private static delegate* unmanaged[Stdcall]<char*, char*, Guid*, nint> _utworz;
-    private static delegate* unmanaged[Stdcall]<nint, void> _zamknij;
+    private static delegate* unmanaged[Stdcall]<char*, char*, Guid*, nint> _create;
+    private static delegate* unmanaged[Stdcall]<nint, void> _close;
     private static delegate* unmanaged[Stdcall]<nint, ulong*, void> _luid;
-    private static delegate* unmanaged[Stdcall]<nint, void*, uint, int> _ustaw;
-    private static delegate* unmanaged[Stdcall]<nint, void*, uint*, int> _odczytaj;
-    private static delegate* unmanaged[Stdcall]<nint, int, int> _stan;
-    private static delegate* unmanaged[Stdcall]<uint> _wersja;
-    private static volatile string _ostatniKomunikat = "";
+    private static delegate* unmanaged[Stdcall]<nint, void*, uint, int> _setConfig;
+    private static delegate* unmanaged[Stdcall]<nint, void*, uint*, int> _getConfig;
+    private static delegate* unmanaged[Stdcall]<nint, int, int> _state;
+    private static delegate* unmanaged[Stdcall]<uint> _version;
+    private static volatile string _lastMessage = "";
 
-    private readonly Lock _zamek = new();
-    private nint _karta;
+    private readonly Lock _syncRoot = new();
+    private nint _adapter;
 
     public ulong Luid { get; }
 
-    public static string Plik => Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard", RuntimeInformation.ProcessArchitecture switch
+    public static string FilePath => Path.Combine(AppContext.BaseDirectory, "sterownik", "wireguard", RuntimeInformation.ProcessArchitecture switch
     {
         Architecture.Arm64 => "arm64",
         Architecture.X86 => "x86",
         _ => "amd64",
     }, "wireguard.dll");
 
-    private static void Wczytaj()
+    private static void Load()
     {
-        lock (Blokada)
+        lock (LoadLock)
         {
             if (_dll != 0) return;
-            if (!File.Exists(Plik)) throw new InvalidOperationException(T($"Brakuje pliku {Plik}. Folder „sterownik” musi leżeć obok programu.", $"The file {Plik} is missing. The “sterownik” folder must be next to the program."));
-            nint d = NativeLibrary.Load(Plik);
-            _utworz = (delegate* unmanaged[Stdcall]<char*, char*, Guid*, nint>)NativeLibrary.GetExport(d, "WireGuardCreateAdapter");
-            _zamknij = (delegate* unmanaged[Stdcall]<nint, void>)NativeLibrary.GetExport(d, "WireGuardCloseAdapter");
+            if (!File.Exists(FilePath)) throw new InvalidOperationException(T($"Brakuje pliku {FilePath}. Folder „sterownik” musi leżeć obok programu.", $"The file {FilePath} is missing. The “sterownik” folder must be next to the program."));
+            nint d = NativeLibrary.Load(FilePath);
+            _create = (delegate* unmanaged[Stdcall]<char*, char*, Guid*, nint>)NativeLibrary.GetExport(d, "WireGuardCreateAdapter");
+            _close = (delegate* unmanaged[Stdcall]<nint, void>)NativeLibrary.GetExport(d, "WireGuardCloseAdapter");
             _luid = (delegate* unmanaged[Stdcall]<nint, ulong*, void>)NativeLibrary.GetExport(d, "WireGuardGetAdapterLUID");
-            _ustaw = (delegate* unmanaged[Stdcall]<nint, void*, uint, int>)NativeLibrary.GetExport(d, "WireGuardSetConfiguration");
-            _odczytaj = (delegate* unmanaged[Stdcall]<nint, void*, uint*, int>)NativeLibrary.GetExport(d, "WireGuardGetConfiguration");
-            _stan = (delegate* unmanaged[Stdcall]<nint, int, int>)NativeLibrary.GetExport(d, "WireGuardSetAdapterState");
-            _wersja = (delegate* unmanaged[Stdcall]<uint>)NativeLibrary.GetExport(d, "WireGuardGetRunningDriverVersion");
+            _setConfig = (delegate* unmanaged[Stdcall]<nint, void*, uint, int>)NativeLibrary.GetExport(d, "WireGuardSetConfiguration");
+            _getConfig = (delegate* unmanaged[Stdcall]<nint, void*, uint*, int>)NativeLibrary.GetExport(d, "WireGuardGetConfiguration");
+            _state = (delegate* unmanaged[Stdcall]<nint, int, int>)NativeLibrary.GetExport(d, "WireGuardSetAdapterState");
+            _version = (delegate* unmanaged[Stdcall]<uint>)NativeLibrary.GetExport(d, "WireGuardGetRunningDriverVersion");
             var logger = (delegate* unmanaged[Stdcall]<delegate* unmanaged[Stdcall]<int, ulong, char*, void>, void>)NativeLibrary.GetExport(d, "WireGuardSetLogger");
-            logger(&Komunikat);
+            logger(&OnLogMessage);
             _dll = d;
         }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static void Komunikat(int poziom, ulong czas, char* tekst)
+    private static void OnLogMessage(int level, ulong timeout, char* text)
     {
-        try { if (poziom > 0) _ostatniKomunikat = new string(tekst); }
-        catch { /* wyjatek nie moze wyjsc do kodu biblioteki */ }
+        try { if (level > 0) _lastMessage = new string(text); }
+        catch { /* an exception must not escape into the library's code */ }
     }
 
-    /// <summary>Wersja sterownika zaladowanego teraz w Windows (0x00010001 = 1.1) albo 0, gdy zadnego nie ma.</summary>
-    public static int DzialajacaWersja()
+    /// <summary>The version of the driver now loaded in Windows (0x00010001 = 1.1), or 0 when there is none.</summary>
+    public static int RunningVersion()
     {
-        Wczytaj();
-        return (int)_wersja();
+        Load();
+        return (int)_version();
     }
 
-    private static Exception Blad(string co, int kod)
+    private static Exception Failure(string what, int code)
     {
-        string k = _ostatniKomunikat;
-        return new InvalidOperationException(T($"{co}: {new Win32Exception(kod).Message} (kod {kod}){(k.Length > 0 ? ". WireGuard: " + k : "")}", $"{co}: {new Win32Exception(kod).Message} (code {kod}){(k.Length > 0 ? ". WireGuard: " + k : "")}"));
+        string k = _lastMessage;
+        return new InvalidOperationException(T($"{what}: {new Win32Exception(code).Message} (kod {code}){(k.Length > 0 ? ". WireGuard: " + k : "")}", $"{what}: {new Win32Exception(code).Message} (code {code}){(k.Length > 0 ? ". WireGuard: " + k : "")}"));
     }
 
-    public WireGuardNt(string nazwa, Guid id)
+    public WireGuardNt(string name, Guid id)
     {
-        Wczytaj();
-        fixed (char* n = nazwa, t = "WireGuard")
-            _karta = _utworz(n, t, &id);
-        if (_karta == 0) throw Blad(T("Nie udało się założyć karty WireGuard", "Could not create the WireGuard adapter"), Marshal.GetLastSystemError());
+        Load();
+        fixed (char* n = name, t = "WireGuard")
+            _adapter = _create(n, t, &id);
+        if (_adapter == 0) throw Failure(T("Nie udało się założyć karty WireGuard", "Could not create the WireGuard adapter"), Marshal.GetLastSystemError());
         ulong luid;
-        _luid(_karta, &luid);
+        _luid(_adapter, &luid);
         Luid = luid;
     }
 
-    public void Wlacz()
+    public void Enable()
     {
-        int wynik;
-        lock (_zamek) wynik = _stan(Otwarta(), 1);
-        if (wynik == 0) throw Blad(T("Nie udało się włączyć karty WireGuard", "Could not turn on the WireGuard adapter"), Marshal.GetLastSystemError());
+        int result;
+        lock (_syncRoot) result = _state(RequireOpen(), 1);
+        if (result == 0) throw Failure(T("Nie udało się włączyć karty WireGuard", "Could not turn on the WireGuard adapter"), Marshal.GetLastSystemError());
     }
 
-    public void Konfiguruj(KonfiguracjaWg k, IReadOnlyList<IPEndPoint?> adresy)
+    public void Configure(WireGuardConfig k, IReadOnlyList<IPEndPoint?> addresses)
     {
-        int rozmiar = RozmiarInterfejsu + k.Wezly.Sum(w => RozmiarWezla + w.AllowedIPs.Count * RozmiarAllowedIp);
-        byte* b = Bufor(rozmiar);
+        int size = InterfaceSize + k.Peers.Sum(w => PeerSize + w.AllowedIPs.Count * AllowedIpSize);
+        byte* b = AllocateBuffer(size);
         try
         {
-            *(int*)b = 2 | 4 | 8;   // klucz prywatny, port, zastap wszystkie wezly
-            *(ushort*)(b + 4) = (ushort)k.PortLokalny;
-            k.KluczPrywatny.CopyTo(new Span<byte>(b + 6, 32));
-            *(int*)(b + 72) = k.Wezly.Count;
-            byte* p = b + RozmiarInterfejsu;
-            for (int i = 0; i < k.Wezly.Count; i++)
+            *(int*)b = 2 | 4 | 8;   // private key, port, replace all peers
+            *(ushort*)(b + 4) = (ushort)k.ListenPort;
+            k.PrivateKey.CopyTo(new Span<byte>(b + 6, 32));
+            *(int*)(b + 72) = k.Peers.Count;
+            byte* p = b + InterfaceSize;
+            for (int i = 0; i < k.Peers.Count; i++)
             {
-                Wezel w = k.Wezly[i];
-                int flagi = 1 | 4 | 32;   // klucz publiczny, keepalive, zastap AllowedIPs
-                w.KluczPubliczny.CopyTo(new Span<byte>(p + 8, 32));
-                if (w.KluczWspolny != null)
+                Peer w = k.Peers[i];
+                int flags = 1 | 4 | 32;   // public key, keepalive, replace AllowedIPs
+                w.PublicKey.CopyTo(new Span<byte>(p + 8, 32));
+                if (w.PresharedKey != null)
                 {
-                    flagi |= 2;
-                    w.KluczWspolny.CopyTo(new Span<byte>(p + 40, 32));
+                    flags |= 2;
+                    w.PresharedKey.CopyTo(new Span<byte>(p + 40, 32));
                 }
-                *(ushort*)(p + 72) = (ushort)(w.Keepalive == 0 && adresy[i] != null ? Pobudka : w.Keepalive);
-                if (adresy[i] is { } e)
+                *(ushort*)(p + 72) = (ushort)(w.Keepalive == 0 && addresses[i] != null ? WakeKeepalive : w.Keepalive);
+                if (addresses[i] is { } e)
                 {
-                    flagi |= 8;
-                    Trasy.ZapiszAdres(p + 76, e.Address, e.Port);
+                    flags |= 8;
+                    RouteTable.WriteAddress(p + 76, e.Address, e.Port);
                 }
-                *(int*)p = flagi;
+                *(int*)p = flags;
                 *(int*)(p + 128) = w.AllowedIPs.Count;
-                p += RozmiarWezla;
+                p += PeerSize;
                 foreach (IPNetwork s in w.AllowedIPs)
                 {
                     s.BaseAddress.TryWriteBytes(new Span<byte>(p, 16), out _);
                     *(ushort*)(p + 16) = (ushort)s.BaseAddress.AddressFamily;
                     p[18] = (byte)s.PrefixLength;
-                    p += RozmiarAllowedIp;
+                    p += AllowedIpSize;
                 }
             }
-            Wyslij(b, rozmiar);
+            Send(b, size);
         }
-        finally { Zwolnij(b, rozmiar); }
+        finally { Release(b, size); }
     }
 
-    /// <summary>Nowy adres serwera dla istniejacego wezla (zmienne IP za nazwa DNS).</summary>
-    public void ZmienEndpoint(byte[] klucz, IPEndPoint e)
+    /// <summary>A new server address for an existing peer (a changing IP behind a DNS name).</summary>
+    public void SetEndpoint(byte[] key, IPEndPoint e)
     {
-        const int rozmiar = RozmiarInterfejsu + RozmiarWezla;
-        byte* b = Bufor(rozmiar);
+        const int size = InterfaceSize + PeerSize;
+        byte* b = AllocateBuffer(size);
         try
         {
             *(int*)(b + 72) = 1;
-            byte* p = b + RozmiarInterfejsu;
-            *(int*)p = 1 | 8 | 128;   // klucz publiczny, endpoint, tylko istniejacy
-            klucz.CopyTo(new Span<byte>(p + 8, 32));
-            Trasy.ZapiszAdres(p + 76, e.Address, e.Port);
-            Wyslij(b, rozmiar);
+            byte* p = b + InterfaceSize;
+            *(int*)p = 1 | 8 | 128;   // public key, endpoint, existing only
+            key.CopyTo(new Span<byte>(p + 8, 32));
+            RouteTable.WriteAddress(p + 76, e.Address, e.Port);
+            Send(b, size);
         }
-        finally { Zwolnij(b, rozmiar); }
+        finally { Release(b, size); }
     }
 
-    /// <summary>Co ile sekund wysylac pusty pakiet do wezla, 0 = wcale.</summary>
-    public void ZmienKeepalive(byte[] klucz, int sekundy)
+    /// <summary>How often, in seconds, to send an empty packet to the peer, 0 = never.</summary>
+    public void SetKeepalive(byte[] key, int seconds)
     {
-        const int rozmiar = RozmiarInterfejsu + RozmiarWezla;
-        byte* b = Bufor(rozmiar);
+        const int size = InterfaceSize + PeerSize;
+        byte* b = AllocateBuffer(size);
         try
         {
             *(int*)(b + 72) = 1;
-            byte* p = b + RozmiarInterfejsu;
-            *(int*)p = 1 | 4 | 128;   // klucz publiczny, keepalive, tylko istniejacy
-            klucz.CopyTo(new Span<byte>(p + 8, 32));
-            *(ushort*)(p + 72) = (ushort)sekundy;
-            Wyslij(b, rozmiar);
+            byte* p = b + InterfaceSize;
+            *(int*)p = 1 | 4 | 128;   // public key, keepalive, existing only
+            key.CopyTo(new Span<byte>(p + 8, 32));
+            *(ushort*)(p + 72) = (ushort)seconds;
+            Send(b, size);
         }
-        finally { Zwolnij(b, rozmiar); }
+        finally { Release(b, size); }
     }
 
-    private void Wyslij(byte* b, int rozmiar)
+    private void Send(byte* b, int size)
     {
-        int wynik;
-        lock (_zamek) wynik = _ustaw(Otwarta(), b, (uint)rozmiar);
-        if (wynik == 0) throw Blad(T("WireGuard nie przyjął konfiguracji", "WireGuard did not accept the configuration"), Marshal.GetLastSystemError());
+        int result;
+        lock (_syncRoot) result = _setConfig(RequireOpen(), b, (uint)size);
+        if (result == 0) throw Failure(T("WireGuard nie przyjął konfiguracji", "WireGuard did not accept the configuration"), Marshal.GetLastSystemError());
     }
 
-    public (string KluczPubliczny, int Port, List<StanWezla> Wezly) Odczytaj()
+    public (string PublicKey, int Port, List<PeerStatus> Peers) ReadPeers()
     {
-        for (uint rozmiar = 4096; ;)
+        for (uint size = 4096; ;)
         {
-            int zajete = (int)rozmiar;
-            byte* b = Bufor(zajete);
+            int occupied = (int)size;
+            byte* b = AllocateBuffer(occupied);
             try
             {
-                int wynik, blad;
-                lock (_zamek)
+                int result, error;
+                lock (_syncRoot)
                 {
-                    wynik = _odczytaj(Otwarta(), b, &rozmiar);
-                    blad = Marshal.GetLastSystemError();
+                    result = _getConfig(RequireOpen(), b, &size);
+                    error = Marshal.GetLastSystemError();
                 }
-                if (wynik == 0)
+                if (result == 0)
                 {
-                    if (blad == ERROR_MORE_DATA) continue;
-                    throw Blad(T("Nie udało się odczytać stanu WireGuard", "Could not read the WireGuard state"), blad);
+                    if (error == ERROR_MORE_DATA) continue;
+                    throw Failure(T("Nie udało się odczytać stanu WireGuard", "Could not read the WireGuard state"), error);
                 }
-                var wezly = new List<StanWezla>();
-                byte* p = b + RozmiarInterfejsu;
+                var peers = new List<PeerStatus>();
+                byte* p = b + InterfaceSize;
                 for (int i = *(int*)(b + 72); i > 0; i--)
                 {
-                    string klucz = Convert.ToBase64String(new ReadOnlySpan<byte>(p + 8, 32));
-                    IPEndPoint? e = Trasy.CzytajAdres(p + 76) is { } a ? new IPEndPoint(a, p[78] << 8 | p[79]) : null;
-                    long czas = *(long*)(p + 120);
-                    var sieci = new List<IPNetwork>();
-                    byte* s = p + RozmiarWezla;
-                    for (int j = *(int*)(p + 128); j > 0; j--, s += RozmiarAllowedIp)
-                        sieci.Add(new IPNetwork(new IPAddress(new ReadOnlySpan<byte>(s, *(ushort*)(s + 16) == (ushort)AddressFamily.InterNetwork ? 4 : 16)), s[18]));
-                    wezly.Add(new StanWezla(klucz, *(long*)(p + 104), *(long*)(p + 112), czas == 0 ? null : DateTime.FromFileTimeUtc(czas), e, sieci, *(ushort*)(p + 72)));
+                    string key = Convert.ToBase64String(new ReadOnlySpan<byte>(p + 8, 32));
+                    IPEndPoint? e = RouteTable.ReadAddress(p + 76) is { } a ? new IPEndPoint(a, p[78] << 8 | p[79]) : null;
+                    long timeout = *(long*)(p + 120);
+                    var networks = new List<IPNetwork>();
+                    byte* s = p + PeerSize;
+                    for (int j = *(int*)(p + 128); j > 0; j--, s += AllowedIpSize)
+                        networks.Add(new IPNetwork(new IPAddress(new ReadOnlySpan<byte>(s, *(ushort*)(s + 16) == (ushort)AddressFamily.InterNetwork ? 4 : 16)), s[18]));
+                    peers.Add(new PeerStatus(key, *(long*)(p + 104), *(long*)(p + 112), timeout == 0 ? null : DateTime.FromFileTimeUtc(timeout), e, networks, *(ushort*)(p + 72)));
                     p = s;
                 }
-                return (Convert.ToBase64String(new ReadOnlySpan<byte>(b + 38, 32)), *(ushort*)(b + 4), wezly);
+                return (Convert.ToBase64String(new ReadOnlySpan<byte>(b + 38, 32)), *(ushort*)(b + 4), peers);
             }
-            finally { Zwolnij(b, zajete); }
+            finally { Release(b, occupied); }
         }
     }
 
-    private nint Otwarta() => _karta != 0 ? _karta : throw new InvalidOperationException(T("Karta WireGuard jest już zamknięta.", "The WireGuard adapter is already closed."));
+    private nint RequireOpen() => _adapter != 0 ? _adapter : throw new InvalidOperationException(T("Karta WireGuard jest już zamknięta.", "The WireGuard adapter is already closed."));
 
-    private static byte* Bufor(int rozmiar)
+    private static byte* AllocateBuffer(int size)
     {
-        byte* b = (byte*)NativeMemory.AlignedAlloc((nuint)rozmiar, 8);
-        new Span<byte>(b, rozmiar).Clear();
+        byte* b = (byte*)NativeMemory.AlignedAlloc((nuint)size, 8);
+        new Span<byte>(b, size).Clear();
         return b;
     }
 
-    private static void Zwolnij(byte* b, int rozmiar)
+    private static void Release(byte* b, int size)
     {
-        new Span<byte>(b, rozmiar).Clear();   // byl tu klucz prywatny
+        new Span<byte>(b, size).Clear();   // it held the private key
         NativeMemory.AlignedFree(b);
     }
 
     public void Dispose()
     {
-        lock (_zamek)
+        lock (_syncRoot)
         {
-            if (_karta == 0) return;
-            _zamknij(_karta);
-            _karta = 0;
+            if (_adapter == 0) return;
+            _close(_adapter);
+            _adapter = 0;
         }
     }
 }

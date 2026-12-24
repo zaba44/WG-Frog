@@ -1,117 +1,117 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using static FrogVXLAN.Kontrolki.Wyglad;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Kontrolki;
+namespace FrogVXLAN.Ui;
 
-/// <summary>Panel bez migania, ktory sam rozklada dzieci i umie powiedziec, ile potrzebuje miejsca.</summary>
-internal abstract class Uklad : Panel, IPomijana
+/// <summary>A flicker-free panel that lays out its children and can tell how much space it needs.</summary>
+internal abstract class LayoutPanel : Panel, ISkippable
 {
-    public int Odstep = 12;
-    public bool Pomin { get; private set; }
+    public int Gap = 12;
+    public bool Skipped { get; private set; }
 
-    public void Pomijaj(bool pomin)
+    public void Skip(bool skip)
     {
-        if (Pomin == pomin) return;
-        Pomin = pomin;
-        Visible = !pomin;
-        Przelicz(this);
+        if (Skipped == skip) return;
+        Skipped = skip;
+        Visible = !skip;
+        Relayout(this);
     }
 
-    protected Uklad()
+    protected LayoutPanel()
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         Margin = Padding.Empty;
     }
 
-    /// <summary>Uklada (albo tylko mierzy) dla podanej szerokosci i zwraca potrzebna wysokosc.</summary>
-    protected abstract int Rozloz(int szerokosc, int wysokosc, bool ustaw);
+    /// <summary>Lays out (or only measures) for the given width and returns the height needed.</summary>
+    protected abstract int Arrange(int width, int height, bool apply);
 
-    public override Size GetPreferredSize(Size miejsce)
+    public override Size GetPreferredSize(Size available)
     {
-        int w = miejsce.Width is > 0 and < 100_000 ? miejsce.Width : Naturalna();
-        return new Size(w, Rozloz(w, 0, false));
+        int w = available.Width is > 0 and < 100_000 ? available.Width : NaturalWidth();
+        return new Size(w, Arrange(w, 0, false));
     }
 
-    protected virtual int Naturalna() => Controls.Cast<Control>().Select(c => c.GetPreferredSize(Size.Empty).Width).DefaultIfEmpty(0).Max() + Padding.Horizontal;
+    protected virtual int NaturalWidth() => Controls.Cast<Control>().Select(c => c.GetPreferredSize(Size.Empty).Width).DefaultIfEmpty(0).Max() + Padding.Horizontal;
 
-    protected override void OnLayout(LayoutEventArgs e) => Rozloz(ClientSize.Width, ClientSize.Height, true);
+    protected override void OnLayout(LayoutEventArgs e) => Arrange(ClientSize.Width, ClientSize.Height, true);
 
-    protected IEnumerable<Control> Dzieci => Controls.Cast<Control>().Where(c => c is not IPomijana { Pomin: true });
+    protected IEnumerable<Control> VisibleChildren => Controls.Cast<Control>().Where(c => c is not ISkippable { Skipped: true });
 
-    /// <summary>Po zmianie tresci: przelicza wszystkie panele w gore.</summary>
-    public static void Przelicz(Control c)
+    /// <summary>After a content change: lays out all panels up the tree again.</summary>
+    public static void Relayout(Control c)
     {
         for (Control? p = c; p != null; p = p.Parent) p.PerformLayout();
     }
 }
 
-/// <summary>Visible bywa false tylko dlatego, ze okno jest schowane, wiec uklad pyta o wlasna flage.</summary>
-internal interface IPomijana { bool Pomin { get; } }
+/// <summary>Visible may be false only because the window is hidden, so the layout asks for its own flag.</summary>
+internal interface ISkippable { bool Skipped { get; } }
 
-/// <summary>Jedno pod drugim, na cala szerokosc. Kontrolka z Tag = "reszta" dostaje wolna wysokosc.</summary>
-internal class Stos : Uklad
+/// <summary>One below another, full width. A control with Tag = "fill" gets the free height.</summary>
+internal class StackLayout : LayoutPanel
 {
-    public Stos(params Control[] dzieci) => Controls.AddRange(dzieci);
+    public StackLayout(params Control[] children) => Controls.AddRange(children);
 
-    protected override int Rozloz(int szerokosc, int wysokosc, bool ustaw)
+    protected override int Arrange(int width, int height, bool apply)
     {
-        int w = szerokosc - Padding.Horizontal, y = Padding.Top, o = S(Odstep);
-        Control[] d = [.. Dzieci];
+        int w = width - Padding.Horizontal, y = Padding.Top, o = S(Gap);
+        Control[] d = [.. VisibleChildren];
         int[] h = [.. d.Select(c => c.GetPreferredSize(new Size(w, 0)).Height)];
-        int razem = h.Sum() + o * Math.Max(0, d.Length - 1) + Padding.Vertical;
-        int reszta = Array.FindIndex(d, c => c.Tag is "reszta");
-        if (ustaw && reszta >= 0) h[reszta] = Math.Max(h[reszta], h[reszta] + wysokosc - razem);
+        int total = h.Sum() + o * Math.Max(0, d.Length - 1) + Padding.Vertical;
+        int rest = Array.FindIndex(d, c => c.Tag is "fill");
+        if (apply && rest >= 0) h[rest] = Math.Max(h[rest], h[rest] + height - total);
         for (int i = 0; i < d.Length; y += h[i] + o, i++)
-            if (ustaw) d[i].SetBounds(Padding.Left, y, w, h[i]);
-        return razem;
+            if (apply) d[i].SetBounds(Padding.Left, y, w, h[i]);
+        return total;
     }
 }
 
-/// <summary>Obok siebie, wyrownane w pionie. Rozpychacz odsuwa reszte do prawej; gdy brakuje miejsca, wiersz sie zawija.</summary>
-internal sealed class Rzad : Uklad
+/// <summary>Side by side, vertically centered. A Spacer pushes the rest to the right; when there is not enough room, the row wraps.</summary>
+internal sealed class RowLayout : LayoutPanel
 {
-    public Rzad(params Control[] dzieci)
+    public RowLayout(params Control[] children)
     {
-        Odstep = 9;
-        Controls.AddRange(dzieci);
+        Gap = 9;
+        Controls.AddRange(children);
     }
 
-    protected override int Naturalna()
+    protected override int NaturalWidth()
     {
-        Control[] d = [.. Dzieci];
-        return d.Sum(c => c.GetPreferredSize(Size.Empty).Width) + S(Odstep) * Math.Max(0, d.Length - 1) + Padding.Horizontal;
+        Control[] d = [.. VisibleChildren];
+        return d.Sum(c => c.GetPreferredSize(Size.Empty).Width) + S(Gap) * Math.Max(0, d.Length - 1) + Padding.Horizontal;
     }
 
-    protected override int Rozloz(int szerokosc, int wysokosc, bool ustaw)
+    protected override int Arrange(int width, int height, bool apply)
     {
-        int miejsce = szerokosc - Padding.Horizontal, o = S(Odstep), y = Padding.Top;
-        var linia = new List<(Control C, Size R)>();
-        var linie = new List<List<(Control C, Size R)>> { linia };
-        int zajete = 0;
-        foreach (Control c in Dzieci)
+        int available = width - Padding.Horizontal, o = S(Gap), y = Padding.Top;
+        var line = new List<(Control C, Size R)>();
+        var lines = new List<List<(Control C, Size R)>> { line };
+        int occupied = 0;
+        foreach (Control c in VisibleChildren)
         {
             Size r = c.GetPreferredSize(Size.Empty);
-            if (r.Width > miejsce) r = new Size(miejsce, c.GetPreferredSize(new Size(miejsce, 0)).Height);
-            int min = c is Napis { Skracany: true } ? Math.Min(r.Width, S(70)) : r.Width;
-            if (linia.Count > 0 && zajete + o + min > miejsce)
+            if (r.Width > available) r = new Size(available, c.GetPreferredSize(new Size(available, 0)).Height);
+            int min = c is TextLabel { Ellipsis: true } ? Math.Min(r.Width, S(70)) : r.Width;
+            if (line.Count > 0 && occupied + o + min > available)
             {
-                linie.Add(linia = []);
-                zajete = 0;
+                lines.Add(line = []);
+                occupied = 0;
             }
-            zajete += (linia.Count > 0 ? o : 0) + min;
-            linia.Add((c, r));
+            occupied += (line.Count > 0 ? o : 0) + min;
+            line.Add((c, r));
         }
-        foreach (List<(Control C, Size R)> l in linie)
+        foreach (List<(Control C, Size R)> l in lines)
         {
             if (l.Count == 0) continue;
-            int h = l.Max(x => x.R.Height), wolne = miejsce - l.Sum(x => x.R.Width) - o * (l.Count - 1), x = Padding.Left;
-            if (linie.Count == 1 && ustaw) h = Math.Max(h, wysokosc - Padding.Vertical);
+            int h = l.Max(x => x.R.Height), free = available - l.Sum(x => x.R.Width) - o * (l.Count - 1), x = Padding.Left;
+            if (lines.Count == 1 && apply) h = Math.Max(h, height - Padding.Vertical);
             foreach ((Control c, Size r) in l)
             {
                 int w = r.Width;
-                if (c is Rozpychacz) w = Math.Max(0, wolne);
-                else if (wolne < 0 && c is Napis { Skracany: true }) w = Math.Max(S(40), w + wolne);
-                if (ustaw) c.SetBounds(x, y + (h - r.Height) / 2, w, r.Height);
+                if (c is Spacer) w = Math.Max(0, free);
+                else if (free < 0 && c is TextLabel { Ellipsis: true }) w = Math.Max(S(40), w + free);
+                if (apply) c.SetBounds(x, y + (h - r.Height) / 2, w, r.Height);
                 x += w + o;
             }
             y += h + o;
@@ -120,150 +120,150 @@ internal sealed class Rzad : Uklad
     }
 }
 
-internal sealed class Rozpychacz : Control
+internal sealed class Spacer : Control
 {
-    public Rozpychacz() => SetStyle(ControlStyles.Selectable, false);
-    public override Size GetPreferredSize(Size miejsce) => new(0, 1);
+    public Spacer() => SetStyle(ControlStyles.Selectable, false);
+    public override Size GetPreferredSize(Size available) => new(0, 1);
 }
 
-/// <summary>Rowne kolumny; w waskim oknie jedna.</summary>
-internal sealed class Kolumny : Uklad
+/// <summary>Equal columns; a single one in a narrow window.</summary>
+internal sealed class ColumnLayout : LayoutPanel
 {
-    public Kolumny(params Control[] dzieci) => Controls.AddRange(dzieci);
+    public ColumnLayout(params Control[] children) => Controls.AddRange(children);
 
-    protected override int Rozloz(int szerokosc, int wysokosc, bool ustaw)
+    protected override int Arrange(int width, int height, bool apply)
     {
-        int o = S(Odstep), n = szerokosc < S(420) ? 1 : 2, w = (szerokosc - Padding.Horizontal - o * (n - 1)) / n, y = Padding.Top;
-        foreach (Control[] wiersz in Dzieci.Chunk(n))
+        int o = S(Gap), n = width < S(420) ? 1 : 2, w = (width - Padding.Horizontal - o * (n - 1)) / n, y = Padding.Top;
+        foreach (Control[] row in VisibleChildren.Chunk(n))
         {
-            int[] h = [.. wiersz.Select(c => c.GetPreferredSize(new Size(w, 0)).Height)];
-            for (int i = 0; i < wiersz.Length && ustaw; i++) wiersz[i].SetBounds(Padding.Left + i * (w + o), y + (h.Max() - h[i]), w, h[i]);
+            int[] h = [.. row.Select(c => c.GetPreferredSize(new Size(w, 0)).Height)];
+            for (int i = 0; i < row.Length && apply; i++) row[i].SetBounds(Padding.Left + i * (w + o), y + (h.Max() - h[i]), w, h[i]);
             y += h.Max() + o;
         }
         return y - o + Padding.Bottom;
     }
 }
 
-/// <summary>Ramka z zaokraglonymi rogami.</summary>
-internal class Karta : Stos
+/// <summary>A frame with rounded corners.</summary>
+internal class Card : StackLayout
 {
-    public Color? Wypelnienie;
-    public bool Obrysowana = true;
+    public Color? Fill;
+    public bool Outlined = true;
 
-    public Karta(params Control[] dzieci) : base(dzieci)
+    public Card(params Control[] children) : base(children)
     {
         Padding = new Padding(S(16));
-        BackColor = Tafla;
+        BackColor = Surface;
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        e.Graphics.Clear(Parent?.BackColor ?? Tlo);
-        Prostokat(e.Graphics, ClientRectangle, 12, Wypelnienie ?? BackColor, Obrysowana ? Obrys : null);
+        e.Graphics.Clear(Parent?.BackColor ?? Backdrop);
+        DrawBox(e.Graphics, ClientRectangle, 12, Fill ?? BackColor, Outlined ? Outline : null);
     }
 }
 
 /// <summary>
-/// Jedna kontrolka z przewijaniem w pionie, wysrodkowana, gdy ma ograniczona szerokosc. Wlasny cienki suwak, bo systemowy
-/// w ciemnym motywie ma czarne tlo i zabiera miejsce tresci.
+/// One control with vertical scrolling, centered when its width is limited. It has its own thin scroll bar, because the system one
+/// has a black background in the dark theme and takes space from the content.
 /// </summary>
-internal class Przewijany : Panel
+internal class ScrollArea : Panel
 {
-    private readonly int _najszersza;
-    private readonly Suwak _suwak;
-    private readonly Control _tresc;
-    private int _pozycja;
+    private readonly int _maxWidth;
+    private readonly ScrollThumb _thumb;
+    private readonly Control _content;
+    private int _position;
 
-    public Przewijany(Control tresc, int najszersza = 0)
+    public ScrollArea(Control content, int maxWidth = 0)
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
-        (_najszersza, _tresc) = (najszersza, tresc);
-        BackColor = Tlo;
-        _suwak = new Suwak(this);
-        Controls.Add(_suwak);
-        Controls.Add(tresc);
-        Sledz(tresc);
+        (_maxWidth, _content) = (maxWidth, content);
+        BackColor = Backdrop;
+        _thumb = new ScrollThumb(this);
+        Controls.Add(_thumb);
+        Controls.Add(content);
+        TrackFocus(content);
     }
 
-    public override Size GetPreferredSize(Size miejsce) => new(miejsce.Width, 0);
+    public override Size GetPreferredSize(Size available) => new(available.Width, 0);
 
-    private int Nadmiar => Math.Max(0, _tresc.Height + Padding.Vertical - Height);
+    private int Overflow => Math.Max(0, _content.Height + Padding.Vertical - Height);
 
-    public int Pozycja
+    public int ScrollPosition
     {
-        get => _pozycja;
+        get => _position;
         private set
         {
-            int n = Math.Clamp(value, 0, Nadmiar);
-            if (n == _pozycja) return;
-            _pozycja = n;
-            _tresc.Top = Padding.Top - n;
-            _suwak.Invalidate();
+            int n = Math.Clamp(value, 0, Overflow);
+            if (n == _position) return;
+            _position = n;
+            _content.Top = Padding.Top - n;
+            _thumb.Invalidate();
         }
     }
 
-    public void NaKoniec() => Pozycja = int.MaxValue;
+    public void ScrollToEnd() => ScrollPosition = int.MaxValue;
 
     protected override void OnLayout(LayoutEventArgs e)
     {
-        if (_tresc == null) return;
+        if (_content == null) return;
         int w = Width - Padding.Horizontal;
-        if (_najszersza > 0) w = Math.Min(w, S(_najszersza));
-        int h = _tresc.GetPreferredSize(new Size(w, 0)).Height, s = S(10);
-        bool suwak = h + Padding.Vertical > Height;
-        if (suwak && Padding.Right < s)
+        if (_maxWidth > 0) w = Math.Min(w, S(_maxWidth));
+        int h = _content.GetPreferredSize(new Size(w, 0)).Height, s = S(10);
+        bool thumb = h + Padding.Vertical > Height;
+        if (thumb && Padding.Right < s)
         {
             w = Math.Min(w, Width - Padding.Left - s);
-            h = _tresc.GetPreferredSize(new Size(w, 0)).Height;
+            h = _content.GetPreferredSize(new Size(w, 0)).Height;
         }
-        _pozycja = Math.Clamp(_pozycja, 0, Math.Max(0, h + Padding.Vertical - Height));
-        _tresc.SetBounds(_najszersza > 0 ? Math.Max(Padding.Left, (Width - w) / 2) : Padding.Left, Padding.Top - _pozycja, w, h);
-        _suwak.Visible = suwak;
-        _suwak.SetBounds(Width - s, 0, s, Height);
-        _suwak.Invalidate();
+        _position = Math.Clamp(_position, 0, Math.Max(0, h + Padding.Vertical - Height));
+        _content.SetBounds(_maxWidth > 0 ? Math.Max(Padding.Left, (Width - w) / 2) : Padding.Left, Padding.Top - _position, w, h);
+        _thumb.Visible = thumb;
+        _thumb.SetBounds(Width - s, 0, s, Height);
+        _thumb.Invalidate();
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (Nadmiar == 0) return;
-        Pozycja -= e.Delta * S(90) / 120;
+        if (Overflow == 0) return;
+        ScrollPosition -= e.Delta * S(90) / 120;
         if (e is HandledMouseEventArgs h) h.Handled = true;
     }
 
-    /// <summary>Klawisz Tab moze przejsc do kontrolki, ktorej nie widac.</summary>
-    private void Sledz(Control c)
+    /// <summary>The Tab key may move to a control that is not visible.</summary>
+    private void TrackFocus(Control c)
     {
-        c.Enter += (_, _) => PokazKontrolke(c);
-        c.ControlAdded += (_, e) => Sledz(e.Control!);
-        foreach (Control d in c.Controls) Sledz(d);
+        c.Enter += (_, _) => RevealControl(c);
+        c.ControlAdded += (_, e) => TrackFocus(e.Control!);
+        foreach (Control d in c.Controls) TrackFocus(d);
     }
 
-    /// <summary>Przewija tak, zeby kontrolka byla w calosci widoczna.</summary>
-    public void Doprowadz(Control c)
+    /// <summary>Scrolls so that the whole control is visible.</summary>
+    public void EnsureVisible(Control c)
     {
         if (!IsHandleCreated || !c.IsHandleCreated) return;
         Rectangle r = RectangleToClient(c.RectangleToScreen(c.ClientRectangle));
-        if (r.Top < 0) Pozycja += r.Top - S(30);
-        else if (r.Bottom > Height) Pozycja += r.Bottom - Height + S(30);
+        if (r.Top < 0) ScrollPosition += r.Top - S(30);
+        else if (r.Bottom > Height) ScrollPosition += r.Bottom - Height + S(30);
     }
 
-    public void NaPoczatek() => Pozycja = 0;
+    public void ScrollToStart() => ScrollPosition = 0;
 
-    private void PokazKontrolke(Control c)
+    private void RevealControl(Control c)
     {
         if (c.HasChildren || !IsHandleCreated) return;
         Rectangle r = RectangleToClient(c.RectangleToScreen(c.ClientRectangle));
-        if (r.Top < 0) Pozycja += r.Top - S(12);
-        else if (r.Bottom > Height && r.Height < Height / 2) Pozycja += r.Bottom - Height + S(12);
+        if (r.Top < 0) ScrollPosition += r.Top - S(12);
+        else if (r.Bottom > Height && r.Height < Height / 2) ScrollPosition += r.Bottom - Height + S(12);
     }
 
-    private sealed class Suwak : Control
+    private sealed class ScrollThumb : Control
     {
-        private readonly Przewijany _p;
-        private bool _nad;
-        private int _chwyt = -1;
+        private readonly ScrollArea _p;
+        private bool _hover;
+        private int _grabOffset = -1;
 
-        public Suwak(Przewijany p)
+        public ScrollThumb(ScrollArea p)
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             SetStyle(ControlStyles.Selectable, false);
@@ -271,38 +271,38 @@ internal class Przewijany : Panel
             Visible = false;
         }
 
-        private Rectangle Uchwyt
+        private Rectangle ThumbBounds
         {
             get
             {
-                int calosc = Math.Max(1, _p.Height + _p.Nadmiar), h = Math.Max(S(30), Height * _p.Height / calosc);
-                return new Rectangle(0, _p.Nadmiar == 0 ? 0 : (int)((long)(Height - h) * _p.Pozycja / _p.Nadmiar), Width, h);
+                int total = Math.Max(1, _p.Height + _p.Overflow), h = Math.Max(S(30), Height * _p.Height / total);
+                return new Rectangle(0, _p.Overflow == 0 ? 0 : (int)((long)(Height - h) * _p.ScrollPosition / _p.Overflow), Width, h);
             }
         }
 
-        protected override void OnMouseEnter(EventArgs e) { _nad = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { _nad = false; Invalidate(); }
-        protected override void OnMouseUp(MouseEventArgs e) { _chwyt = -1; Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { _grabOffset = -1; Invalidate(); }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            Rectangle u = Uchwyt;
-            if (u.Contains(e.Location)) _chwyt = e.Y - u.Y;
-            else _p.Pozycja += e.Y < u.Y ? -_p.Height : _p.Height;
+            Rectangle u = ThumbBounds;
+            if (u.Contains(e.Location)) _grabOffset = e.Y - u.Y;
+            else _p.ScrollPosition += e.Y < u.Y ? -_p.Height : _p.Height;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (_chwyt < 0 || Height == Uchwyt.Height) return;
-            _p.Pozycja = (int)((long)(e.Y - _chwyt) * _p.Nadmiar / (Height - Uchwyt.Height));
+            if (_grabOffset < 0 || Height == ThumbBounds.Height) return;
+            _p.ScrollPosition = (int)((long)(e.Y - _grabOffset) * _p.Overflow / (Height - ThumbBounds.Height));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(_p.BackColor);
-            Rectangle u = Uchwyt;
-            int g = S(_nad || _chwyt >= 0 ? 7 : 4);
-            Prostokat(e.Graphics, new Rectangle((Width - g) / 2, u.Y + S(2), g, u.Height - S(4)), 4, _nad || _chwyt >= 0 ? Opis : Tor);
+            Rectangle u = ThumbBounds;
+            int g = S(_hover || _grabOffset >= 0 ? 7 : 4);
+            DrawBox(e.Graphics, new Rectangle((Width - g) / 2, u.Y + S(2), g, u.Height - S(4)), 4, _hover || _grabOffset >= 0 ? Muted : Track);
         }
     }
 }

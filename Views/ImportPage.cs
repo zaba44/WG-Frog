@@ -1,85 +1,85 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Kontrolki;
+using FrogVXLAN.Ui;
 using FrogVXLAN.WireGuard;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Przeniesienie tuneli z aplikacji WireGuard: najpierw pokazuje, co jest w plikach, dopiero potem dodaje zaznaczone.</summary>
-internal sealed class StronaImportu : Strona
+/// <summary>Moving tunnels from the WireGuard app: first shows what is in the files, and only then adds the selected ones.</summary>
+internal sealed class ImportPage : Page
 {
-    private readonly (Func<string[]> Wybierz, Func<string[], List<TunelZPliku>> Czytaj, Action<List<TunelZPliku>> Dodaj, Action Wroc) _d;
-    private readonly List<(TunelZPliku Tunel, PoleWyboru Pole)> _pola = [];
-    private readonly Stos _lista = new() { Odstep = 8 };
-    private readonly Napis _naglowek = new("", 15, 2);
-    private readonly Przycisk _importuj;
-    private List<TunelZPliku> _tunele = [];
-    private HashSet<string> _odznaczone = [];
+    private readonly (Func<string[]> Pick, Func<string[], List<ImportedTunnel>> Read, Action<List<ImportedTunnel>> Add, Action GoBack) _d;
+    private readonly List<(ImportedTunnel Tunnel, CheckOption Field)> _options = [];
+    private readonly StackLayout _list = new() { Gap = 8 };
+    private readonly TextLabel _header = new("", 15, 2);
+    private readonly ActionButton _importButton;
+    private List<ImportedTunnel> _tunnels = [];
+    private HashSet<string> _unchecked = [];
 
-    /// <param name="wybierz">Okno wyboru plikow; pusta tablica = rezygnacja.</param>
-    public StronaImportu(Func<string[]> wybierz, Func<string[], List<TunelZPliku>> czytaj, Action<List<TunelZPliku>> dodaj, Action wroc)
+    /// <param name="pick">The file dialog; an empty array = canceled.</param>
+    public ImportPage(Func<string[]> pick, Func<string[], List<ImportedTunnel>> read, Action<List<ImportedTunnel>> add, Action goBack)
     {
-        _d = (wybierz, czytaj, dodaj, wroc);
-        _importuj = new Przycisk(T("Importuj", "Import"), () => _d.Dodaj([.. _pola.Where(p => p.Pole.Checked).Select(p => p.Tunel)]), Rodzaj.Glowny);
-        Arkusz(T("Import tuneli", "Import tunnels"), wroc,
-            new Napis(T("W aplikacji WireGuard kliknij strzałkę obok „Dodaj tunel”, wybierz eksport wszystkich tuneli do pliku .zip i wskaż ten plik tutaj. Możesz też wybrać pojedyncze pliki .conf (kilka naraz) albo kopię WG-Frog (.wgfrog).", "In the WireGuard app click the arrow next to “Add Tunnel”, export all tunnels to a .zip file and choose that file here. You can also choose individual .conf files (several at once) or a WG-Frog backup (.wgfrog)."), 14, 0, Opis),
-            new Rzad(new Przycisk(T("Wybierz plik…", "Choose file…"), Wybierz)), _naglowek, _lista,
-            new Rzad(new Rozpychacz(), new Przycisk(T("Anuluj", "Cancel"), wroc), _importuj));
-        Pokaz();
+        _d = (pick, read, add, goBack);
+        _importButton = new ActionButton(T("Importuj", "Import"), () => _d.Add([.. _options.Where(p => p.Field.Checked).Select(p => p.Tunnel)]), ButtonKind.Primary);
+        BuildSheet(T("Import tuneli", "Import tunnels"), goBack,
+            new TextLabel(T("W aplikacji WireGuard kliknij strzałkę obok „Dodaj tunel”, wybierz eksport wszystkich tuneli do pliku .zip i wskaż ten plik tutaj. Możesz też wybrać pojedyncze pliki .conf (kilka naraz) albo kopię WG-Frog (.wgfrog).", "In the WireGuard app click the arrow next to “Add Tunnel”, export all tunnels to a .zip file and choose that file here. You can also choose individual .conf files (several at once) or a WG-Frog backup (.wgfrog)."), 14, 0, Muted),
+            new RowLayout(new ActionButton(T("Wybierz plik…", "Choose file…"), PickFiles)), _header, _list,
+            new RowLayout(new Spacer(), new ActionButton(T("Anuluj", "Cancel"), goBack), _importButton));
+        ShowTunnels();
     }
 
-    public override Strona Odtworz()
+    public override Page Recreate()
     {
-        var s = new StronaImportu(_d.Wybierz, _d.Czytaj, _d.Dodaj, _d.Wroc) { _tunele = _tunele, _odznaczone = [.. _pola.Where(p => !p.Pole.Checked).Select(p => p.Tunel.Nazwa)] };
-        s.Pokaz();
+        var s = new ImportPage(_d.Pick, _d.Read, _d.Add, _d.GoBack) { _tunnels = _tunnels, _unchecked = [.. _options.Where(p => !p.Field.Checked).Select(p => p.Tunnel.Name)] };
+        s.ShowTunnels();
         return s;
     }
 
-    private void Wybierz()
+    private void PickFiles()
     {
-        string[] pliki = _d.Wybierz();
-        if (pliki.Length > 0) Wczytaj(pliki);
+        string[] files = _d.Pick();
+        if (files.Length > 0) LoadFiles(files);
     }
 
-    public void Wczytaj(string[] pliki)
+    public void LoadFiles(string[] files)
     {
-        _tunele = _d.Czytaj(pliki);
-        _odznaczone.Clear();
-        Pokaz();
+        _tunnels = _d.Read(files);
+        _unchecked.Clear();
+        ShowTunnels();
     }
 
-    private void Pokaz()
+    private void ShowTunnels()
     {
-        foreach (Control c in _lista.Controls.Cast<Control>().ToArray()) c.Dispose();
-        _pola.Clear();
-        foreach (TunelZPliku t in _tunele.OrderBy(t => !t.DoDodania))
+        foreach (Control c in _list.Controls.Cast<Control>().ToArray()) c.Dispose();
+        _options.Clear();
+        foreach (ImportedTunnel t in _tunnels.OrderBy(t => !t.CanAdd))
         {
-            if (t.DoDodania)
+            if (t.CanAdd)
             {
-                var p = new PoleWyboru(t.Nazwa, !_odznaczone.Contains(t.Nazwa));
-                p.CheckedChanged += (_, _) => Policz();
-                _pola.Add((t, p));
-                _lista.Controls.Add(p);
+                var p = new CheckOption(t.Name, !_unchecked.Contains(t.Name));
+                p.CheckedChanged += (_, _) => UpdateCount();
+                _options.Add((t, p));
+                _list.Controls.Add(p);
             }
-            else _lista.Controls.Add(new Napis(t.Nazwa, 14, 0, Opis));
-            if (t.Uwaga.Length > 0) _lista.Controls.Add(new Wciecie(new Napis(t.Uwaga, 12, 0, t.Stan == StanImportu.Blad ? Uwaga : Opis)));
+            else _list.Controls.Add(new TextLabel(t.Name, 14, 0, Muted));
+            if (t.Note.Length > 0) _list.Controls.Add(new IndentedLayout(new TextLabel(t.Note, 12, 0, t.State == ImportState.Error ? Warn : Muted)));
         }
-        int nowe = _pola.Count, reszta = _tunele.Count - nowe;
-        _naglowek.Ustaw(_tunele.Count == 0 ? "" : T($"Do dodania: {nowe}", $"To add: {nowe}") + (reszta > 0 ? T($", pominięte: {reszta}", $", skipped: {reszta}") : ""));
-        _naglowek.Pomin = _tunele.Count == 0;
-        Policz();
-        Uklad.Przelicz(_lista);
+        int newCount = _options.Count, rest = _tunnels.Count - newCount;
+        _header.SetText(_tunnels.Count == 0 ? "" : T($"Do dodania: {newCount}", $"To add: {newCount}") + (rest > 0 ? T($", pominięte: {rest}", $", skipped: {rest}") : ""));
+        _header.Skipped = _tunnels.Count == 0;
+        UpdateCount();
+        LayoutPanel.Relayout(_list);
     }
 
-    private void Policz()
+    private void UpdateCount()
     {
-        int n = _pola.Count(p => p.Pole.Checked);
-        _importuj.Enabled = n > 0;
-        _importuj.Ustaw(n > 0 ? T($"Importuj ({n})", $"Import ({n})") : T("Importuj", "Import"));
+        int n = _options.Count(p => p.Field.Checked);
+        _importButton.Enabled = n > 0;
+        _importButton.SetText(n > 0 ? T($"Importuj ({n})", $"Import ({n})") : T("Importuj", "Import"));
     }
 
-    private sealed class Wciecie : Stos
+    private sealed class IndentedLayout : StackLayout
     {
-        public Wciecie(Control c) : base(c) => Padding = new Padding(S(25), 0, 0, 0);
+        public IndentedLayout(Control c) : base(c) => Padding = new Padding(S(25), 0, 0, 0);
     }
 }

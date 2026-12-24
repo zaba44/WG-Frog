@@ -33,7 +33,7 @@ Only the 64-bit version for Intel and AMD processors (x64) on Windows 11 has bee
 
 ## Help
 
-Click **Help** in the program or read it here: [English](Pomoc/pomoc.en.md), [Polski](Pomoc/pomoc.pl.md).
+Click **Help** in the program or read it here: [English](Help/help.en.md), [Polski](Help/help.pl.md).
 
 ## Under the hood
 
@@ -41,7 +41,7 @@ Click **Help** in the program or read it here: [English](Pomoc/pomoc.en.md), [Po
 - **VXLAN (Layer 2):** the TAP-Windows6 network adapter driver from OpenVPN, signed by Microsoft. The program itself packs and unpacks the VXLAN frames. The driver is needed only for VXLAN.
 - **MTU:** chosen automatically unless you set it. WireGuard gets at most 1420, and VXLAN gets 50 less than the tunnel, usually 1370.
 
-Both components are in the `sterownik` (driver) folder, with their sources and licenses described in [NOTICE.md](NOTICE.md).
+Both components are in the `driver` folder (named `sterownik` in the release), with their sources and licenses described in [NOTICE.md](NOTICE.md).
 
 ## Good to know
 
@@ -57,12 +57,12 @@ You need the .NET 10 SDK on Windows.
 
 ```
 dotnet publish FrogVXLAN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o output/standalone/x64
-dotnet test Testy/FrogVXLAN.Testy.csproj
+dotnet test Tests/FrogVXLAN.Tests.csproj
 ```
 
-`Autostart/WG-Frog-start.exe` is a small C launcher built from `Autostart/start.c`. Rebuild it with `Autostart/buduj.bat` (needs Visual Studio Build Tools with C++) only if you change it.
+`Autostart/WG-Frog-start.exe` is a small C launcher built from `Autostart/start.c`. Rebuild it with `Autostart/build.bat` (needs Visual Studio Build Tools with C++) only if you change it.
 
-The code and its comments are in Polish. Every text shown to the user is written in both languages in the same place: `T("polski", "English")`.
+The code and its comments are in English. Every text shown to the user is written in both languages in the same place: `T("polski", "English")`. Names of files, saved settings, command line arguments and messages between processes come from the first, Polish versions and stay as they are, so that updates keep existing tunnels.
 
 ## License
 

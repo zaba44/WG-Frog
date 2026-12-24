@@ -1,380 +1,380 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Security.Cryptography;
 using System.Text.Json;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Siec;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Networking;
+using FrogVXLAN.Security;
 
-namespace FrogVXLAN.Usluga;
+namespace FrogVXLAN.Service;
 
 /// <summary>
-/// Srodek uslugi, bez kanalu i bez Windows Service: trzyma tunele, laczy je przy starcie i ponawia bez konca.
-/// Reczne rozlaczenie obowiazuje do wylogowania, zamkniecia albo restartu Windows.
+/// The core of the service, without the pipe and without Windows Service: holds the tunnels, connects them at start and retries forever.
+/// A manual disconnect holds until sign-out, shutdown or restart of Windows.
 /// </summary>
-public sealed class PracaUslugi
+public sealed class ServiceCore
 {
-    private const int PonawiajCo = 20, Linii = 300;
+    private const int RetrySeconds = 20, MaxLines = 300;
 
-    private sealed class Pozycja(WpisUslugi wpis, TunelProces tunel)
+    private sealed class ServiceItem(ServiceEntry entry, TunnelProcess tunnel)
     {
-        public WpisUslugi Wpis = wpis;
-        public string Skrot = wpis.Skrot();
-        public TunelProces Tunel = tunel;
-        public bool Chciany;
-        public RegulaSieci Regula = new();
-        public bool Rozlaczany;
-        public long NastepnaProba;
-        public string Uwaga = "";
-        public volatile bool WKolejce;
+        public ServiceEntry Entry = entry;
+        public string Hash = entry.ComputeHash();
+        public TunnelProcess Tunnel = tunnel;
+        public bool Wanted;
+        public NetworkRule Rule = new();
+        public bool BeingDisconnected;
+        public long NextAttempt;
+        public string Note = "";
+        public volatile bool Queued;
     }
 
-    private readonly Lock _zamek = new();
-    private readonly List<Pozycja> _tunele = [];
-    private readonly Queue<(long Nr, string Tekst)> _dziennik = [];
-    private readonly string _plik, _plikDziennika;
-    private readonly SemaphoreSlim _laczenie = new(1, 1);
-    private long _numer;
-    private volatile bool _koniec;
-    private int _czekaPolecen;
+    private readonly Lock _syncRoot = new();
+    private readonly List<ServiceItem> _tunnels = [];
+    private readonly Queue<(long Number, string Text)> _log = [];
+    private readonly string _path, _logPath;
+    private readonly SemaphoreSlim _connectGate = new(1, 1);
+    private long _lineNumber;
+    private volatile bool _stopping;
+    private int _waitingCommands;
 
-    /// <summary>Plik tuneli jest, ale nie da sie go odczytac. Zapis pustej listy skasowalby je, wiec do udanego odczytu nic nie zapisujemy.</summary>
-    private volatile bool _nieczytany;
-    private long _ponowOdczyt;
-    internal int PrzerwaOdczytu = 500;
+    /// <summary>The tunnel file exists but cannot be read. Saving an empty list would erase the tunnels, so nothing is saved until a read succeeds.</summary>
+    private volatile bool _unreadable;
+    private long _retryReadAt;
+    internal int ReadRetryDelay = 500;
 
-    // Testy podmieniaja laczenie, zeby nie zakladac prawdziwych kart.
-    internal Func<Profil, string, Action<string>, Zlecenie> Planuj = Plan.Samoczynnie;
-    internal Func<TunelProces, Zlecenie, Task> Laczenie = (t, z) => t.Polacz(z);
+    // Tests replace the connecting, so as not to create real adapters.
+    internal Func<TunnelProfile, string, Action<string>, WorkerRequest> MakePlan = ConnectPlan.Automatic;
+    internal Func<TunnelProcess, WorkerRequest, Task> ConnectTunnel = (t, z) => t.Connect(z);
 
-    internal readonly CzujkaSieci Czujka = new();
+    internal readonly NetworkSensor Sensor = new();
 
-    public PracaUslugi(string folder)
+    public ServiceCore(string folder)
     {
-        _plik = Path.Combine(folder, "tunele.dat");
-        _plikDziennika = Path.Combine(folder, "usluga.log");
+        _path = Path.Combine(folder, "tunele.dat");
+        _logPath = Path.Combine(folder, "usluga.log");
     }
 
-    public void Wczytaj()
+    public void Load()
     {
-        if (!File.Exists(_plik)) { _nieczytany = false; return; }
-        for (int proba = 1; ; proba++)
+        if (!File.Exists(_path)) { _unreadable = false; return; }
+        for (int attempt = 1; ; attempt++)
         {
-            try { Odczytaj(); _nieczytany = false; return; }
+            try { ReadState(); _unreadable = false; return; }
             catch (Exception e) when (e is CryptographicException or JsonException or IOException or UnauthorizedAccessException)
             {
-                if (proba < 4) { Thread.Sleep(PrzerwaOdczytu); continue; }
-                if (!_nieczytany) Dziennik(T("BŁĄD: nie udało się odczytać tuneli usługi: ", "ERROR: could not read the service tunnels: ") + e.Message);
-                _nieczytany = !(e is CryptographicException or JsonException && Odloz());
-                _ponowOdczyt = Environment.TickCount64 + PonawiajCo * 1000;
+                if (attempt < 4) { Thread.Sleep(ReadRetryDelay); continue; }
+                if (!_unreadable) Log(T("BŁĄD: nie udało się odczytać tuneli usługi: ", "ERROR: could not read the service tunnels: ") + e.Message);
+                _unreadable = !(e is CryptographicException or JsonException && SetAside());
+                _retryReadAt = Environment.TickCount64 + RetrySeconds * 1000;
                 return;
             }
         }
     }
 
-    /// <summary>Uszkodzony plik zostaje pod inna nazwa, a okno odda usludze swoje tunele od nowa.</summary>
-    private bool Odloz()
+    /// <summary>A damaged file is kept under another name, and the window gives its tunnels to the service again.</summary>
+    private bool SetAside()
     {
-        string kopia = $"{_plik}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
-        try { File.Move(_plik, kopia); }
+        string backup = $"{_path}.{DateTime.Now:yyyyMMdd-HHmmss}.uszkodzony";
+        try { File.Move(_path, backup); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
-        Dziennik(T($"Plik zachowany jako {Path.GetFileName(kopia)}.", $"The file was kept as {Path.GetFileName(kopia)}."));
+        Log(T($"Plik zachowany jako {Path.GetFileName(backup)}.", $"The file was kept as {Path.GetFileName(backup)}."));
         return true;
     }
 
-    private void Odczytaj()
+    private void ReadState()
     {
-        byte[] dane = ProtectedData.Unprotect(File.ReadAllBytes(_plik), null, DataProtectionScope.LocalMachine);
-        ZapisUslugi z = JsonSerializer.Deserialize(dane, JsonUslugi.Default.ZapisUslugi) ?? new();
-        Angielski = z.Angielski;
-        bool tenSamStart = Math.Abs((z.StartWindows - StartWindows()).TotalSeconds) < 60;
-        Pozycja[] nowe = [.. z.Tunele.Select(w => Nowa(w, !(tenSamStart && z.Wstrzymane.Contains(w.Id))))];
-        lock (_zamek) _tunele.AddRange(nowe);
+        byte[] data = ProtectedData.Unprotect(File.ReadAllBytes(_path), null, DataProtectionScope.LocalMachine);
+        ServiceState z = JsonSerializer.Deserialize(data, ServiceJson.Default.ServiceState) ?? new();
+        IsEnglish = z.IsEnglish;
+        bool sameStart = Math.Abs((z.WindowsStart - WindowsStart()).TotalSeconds) < 60;
+        ServiceItem[] items = [.. z.Tunnels.Select(w => CreateItem(w, !(sameStart && z.Paused.Contains(w.Id))))];
+        lock (_syncRoot) _tunnels.AddRange(items);
     }
 
-    internal Func<DateTime> StartWindows = () => DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64);
+    internal Func<DateTime> WindowsStart = () => DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64);
 
-    /// <summary>Zawsze przed zmiana w pamieci: gdy zapis sie nie uda, nic sie nie zmienia i okno dostaje blad.</summary>
-    private void Zapisz(IEnumerable<(WpisUslugi Wpis, bool Chciany)> tunele)
+    /// <summary>Always before the change in memory: when saving fails, nothing changes and the window gets the error.</summary>
+    private void Save(IEnumerable<(ServiceEntry Entry, bool Wanted)> tunnels)
     {
-        if (_nieczytany) throw new IOException(BrakOdczytu);
-        (WpisUslugi Wpis, bool Chciany)[] t = [.. tunele];
-        var z = new ZapisUslugi { Tunele = [.. t.Select(x => x.Wpis)], Wstrzymane = [.. t.Where(x => !x.Chciany).Select(x => x.Wpis.Id)], StartWindows = StartWindows(), Angielski = Angielski };
-        ZapisPliku.Calosc(_plik, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(z, JsonUslugi.Default.ZapisUslugi), null, DataProtectionScope.LocalMachine));
+        if (_unreadable) throw new IOException(UnreadableMessage);
+        (ServiceEntry Entry, bool Wanted)[] t = [.. tunnels];
+        var z = new ServiceState { Tunnels = [.. t.Select(x => x.Entry)], Paused = [.. t.Where(x => !x.Wanted).Select(x => x.Entry.Id)], WindowsStart = WindowsStart(), IsEnglish = IsEnglish };
+        FileSaver.Save(_path, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(z, ServiceJson.Default.ServiceState), null, DataProtectionScope.LocalMachine));
     }
 
-    private static string BrakOdczytu => T("Usługa nie może teraz odczytać swoich tuneli. Spróbuje ponownie za chwilę.", "The service cannot read its tunnels right now. It will try again shortly.");
+    private static string UnreadableMessage => T("Usługa nie może teraz odczytać swoich tuneli. Spróbuje ponownie za chwilę.", "The service cannot read its tunnels right now. It will try again shortly.");
 
-    private Pozycja Nowa(WpisUslugi w, bool chciana)
+    private ServiceItem CreateItem(ServiceEntry w, bool wanted)
     {
-        var p = new Pozycja(w, new TunelProces(w.NaProfil(), s => Dziennik($"[{w.Nazwa}] {s}"))) { Chciany = chciana };
-        if (!chciana) p.Regula.Decyzja();
+        var p = new ServiceItem(w, new TunnelProcess(w.ToProfile(), s => Log($"[{w.Name}] {s}"))) { Wanted = wanted };
+        if (!wanted) p.Rule.MarkManual();
         return p;
     }
 
-    public void Dziennik(string tekst)
+    public void Log(string text)
     {
-        string linia = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {tekst}";
-        lock (_dziennik)
+        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {text}";
+        lock (_log)
         {
-            _dziennik.Enqueue((++_numer, linia));
-            if (_dziennik.Count > Linii) _dziennik.Dequeue();
-            PlikDziennika.Dopisz(_plikDziennika, linia);
+            _log.Enqueue((++_lineNumber, line));
+            if (_log.Count > MaxLines) _log.Dequeue();
+            LogFile.Append(_logPath, line);
         }
     }
 
-    /// <summary>Wolane co sekunde.</summary>
-    public void Tyknij()
+    /// <summary>Called every second.</summary>
+    public void Tick()
     {
-        if (_nieczytany)
+        if (_unreadable)
         {
-            if (!_koniec && Environment.TickCount64 >= _ponowOdczyt) Wczytaj();
+            if (!_stopping && Environment.TickCount64 >= _retryReadAt) Load();
             return;
         }
-        Pozycja[] wszystkie;
-        lock (_zamek) wszystkie = [.. _tunele];
-        long teraz = Environment.TickCount64;
-        if (wszystkie.Any(p => p.Wpis.Sieci.Count > 0)) Czujka.Tyknij(wszystkie.Any(p => p.Wpis.Sieci.Any(s => s.PoWifi)));
-        foreach (Pozycja p in wszystkie)
+        ServiceItem[] all;
+        lock (_syncRoot) all = [.. _tunnels];
+        long now = Environment.TickCount64;
+        if (all.Any(p => p.Entry.Networks.Count > 0)) Sensor.Tick(all.Any(p => p.Entry.Networks.Any(s => s.ByWifi)));
+        foreach (ServiceItem p in all)
         {
-            p.Tunel.Tyknij();
-            if (_koniec || !SiecPozwala(p) || !p.Chciany || p.Tunel.Aktywny || p.WKolejce || teraz < p.NastepnaProba) continue;
-            p.NastepnaProba = teraz + PonawiajCo * 1000;
-            p.WKolejce = true;
-            _ = Sprobuj(p);
+            p.Tunnel.Tick();
+            if (_stopping || !NetworkAllows(p) || !p.Wanted || p.Tunnel.IsActive || p.Queued || now < p.NextAttempt) continue;
+            p.NextAttempt = now + RetrySeconds * 1000;
+            p.Queued = true;
+            _ = TryConnect(p);
         }
     }
 
-    /// <summary>False = tunelu nie laczymy, bo jestesmy w zaufanej sieci albo jeszcze nie wiadomo, gdzie. Dzialajacy w zaufanej sieci rozlacza.</summary>
-    private bool SiecPozwala(Pozycja p)
+    /// <summary>False = the tunnel is not connected, because we are in a trusted network or do not know yet where. Disconnects one that runs in a trusted network.</summary>
+    private bool NetworkAllows(ServiceItem p)
     {
-        if (p.Wpis.Sieci.Count == 0) return true;
-        var (zaufana, nazwa) = Czujka.Sprawdz(p.Wpis.Sieci);
-        if (p.Regula.Ocen(zaufana))
+        if (p.Entry.Networks.Count == 0) return true;
+        var (trusted, name) = Sensor.Check(p.Entry.Networks);
+        if (p.Rule.Update(trusted))
         {
-            if (zaufana == false) p.NastepnaProba = 0;
-            if (!p.Regula.Reczna && !p.Chciany)
+            if (trusted == false) p.NextAttempt = 0;
+            if (!p.Rule.IsManual && !p.Wanted)
             {
-                p.Chciany = true;
-                ZapiszWstrzymane();
+                p.Wanted = true;
+                SavePaused();
             }
         }
-        if (p.Regula.Reczna) return true;
-        if (zaufana == true) p.Uwaga = "";
-        if (zaufana == true && p.Tunel.Faza is not (Faza.Rozlaczony or Faza.Rozlaczanie) && !p.Rozlaczany)
+        if (p.Rule.IsManual) return true;
+        if (trusted == true) p.Note = "";
+        if (trusted == true && p.Tunnel.Phase is not (TunnelPhase.Disconnected or TunnelPhase.Disconnecting) && !p.BeingDisconnected)
         {
-            p.Rozlaczany = true;
-            _ = RozlaczWZaufanej(p, nazwa);
+            p.BeingDisconnected = true;
+            _ = DisconnectInTrusted(p, name);
         }
-        return zaufana == false;
+        return trusted == false;
     }
 
-    private async Task RozlaczWZaufanej(Pozycja p, string siec)
+    private async Task DisconnectInTrusted(ServiceItem p, string network)
     {
-        await _laczenie.WaitAsync();
+        await _connectGate.WaitAsync();
         try
         {
-            lock (_zamek) if (!_tunele.Contains(p)) return;
-            if (p.Regula is { Reczna: true } || Czujka.Sprawdz(p.Wpis.Sieci).Zaufana != true) return;
-            Dziennik(T($"[{p.Wpis.Nazwa}] Jesteśmy w zaufanej sieci „{siec}”. Rozłączam.", $"[{p.Wpis.Nazwa}] This is the trusted network “{siec}”. Disconnecting."));
-            p.Uwaga = "";
-            await p.Tunel.Rozlacz(false);
+            lock (_syncRoot) if (!_tunnels.Contains(p)) return;
+            if (p.Rule is { IsManual: true } || Sensor.Check(p.Entry.Networks).Trusted != true) return;
+            Log(T($"[{p.Entry.Name}] Jesteśmy w zaufanej sieci „{network}”. Rozłączam.", $"[{p.Entry.Name}] This is the trusted network “{network}”. Disconnecting."));
+            p.Note = "";
+            await p.Tunnel.Disconnect(false);
         }
         finally
         {
-            p.Rozlaczany = false;
-            _laczenie.Release();
+            p.BeingDisconnected = false;
+            _connectGate.Release();
         }
     }
 
-    private void ZapiszWstrzymane()
+    private void SavePaused()
     {
-        try { lock (_zamek) Zapisz(_tunele.Select(p => (p.Wpis, p.Chciany))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Dziennik(T("UWAGA: nie udało się zapisać, które tunele rozłączono ręcznie: ", "WARNING: could not save which tunnels were disconnected manually: ") + e.Message); }
+        try { lock (_syncRoot) Save(_tunnels.Select(p => (p.Entry, p.Wanted))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log(T("UWAGA: nie udało się zapisać, które tunele rozłączono ręcznie: ", "WARNING: could not save which tunnels were disconnected manually: ") + e.Message); }
     }
 
-    /// <summary>Ktos sie wylogowal. Przy szybkim uruchamianiu Windows "Zamknij" konczy sie tylko tym, a uslugi dzialaja dalej.</summary>
-    public void Wylogowanie()
+    /// <summary>Someone signed out. With Windows fast startup "Shut down" is nothing more than that, and services keep running.</summary>
+    public void OnSignOut()
     {
-        lock (_zamek)
-            foreach (Pozycja p in _tunele)
+        lock (_syncRoot)
+            foreach (ServiceItem p in _tunnels)
             {
-                p.Chciany = true;
-                p.Regula.OdNowa();
+                p.Wanted = true;
+                p.Rule.Reset();
             }
-        ZapiszWstrzymane();
-        ZmianaSieci();
+        SavePaused();
+        OnNetworkChanged();
     }
 
-    /// <summary>Karta dostala adres albo zmienila sie siec: nie ma na co czekac.</summary>
-    public void ZmianaSieci()
+    /// <summary>An adapter got an address or the network changed: no reason to wait.</summary>
+    public void OnNetworkChanged()
     {
-        Czujka.Zmiana();
-        lock (_zamek) foreach (Pozycja p in _tunele) p.NastepnaProba = Math.Min(p.NastepnaProba, Environment.TickCount64 + 2000);
+        Sensor.NotifyChange();
+        lock (_syncRoot) foreach (ServiceItem p in _tunnels) p.NextAttempt = Math.Min(p.NextAttempt, Environment.TickCount64 + 2000);
     }
 
-    private async Task Sprobuj(Pozycja p)
+    private async Task TryConnect(ServiceItem p)
     {
-        // Po kolei, zeby drugi tunel widzial trasy pierwszego.
-        await _laczenie.WaitAsync();
+        // One at a time, so that the second tunnel sees the routes of the first.
+        await _connectGate.WaitAsync();
         try
         {
-            // Polecenie z okna nie moze czekac za dlugo, bo okno uznaloby, ze usluga nie odpowiada.
-            for (int i = 0; i < 60 && !_koniec && Volatile.Read(ref _czekaPolecen) == 0 && InnySieLaczy(p); i++) await Task.Delay(250);
-            lock (_zamek) if (!_tunele.Contains(p)) return;   // okno wlasnie go zmienilo albo zabralo
-            if (_koniec || !p.Chciany || p.Tunel.Aktywny || !SiecPozwala(p)) return;
-            Zlecenie z;
+            // A command from the window must not wait too long, because the window would decide the service is not responding.
+            for (int i = 0; i < 60 && !_stopping && Volatile.Read(ref _waitingCommands) == 0 && IsAnotherConnecting(p); i++) await Task.Delay(250);
+            lock (_syncRoot) if (!_tunnels.Contains(p)) return;   // the window has just changed it or taken it away
+            if (_stopping || !p.Wanted || p.Tunnel.IsActive || !NetworkAllows(p)) return;
+            WorkerRequest z;
             try
             {
-                if (p.Wpis.Vxlan != null && InnyVxlan(p)) throw new InvalidOperationException(T("VXLAN działa już w innym tunelu, a karta VXLAN jest jedna.", "VXLAN is already running in another tunnel, and there is only one VXLAN adapter."));
-                z = await Task.Run(() => Planuj(p.Wpis.NaProfil(), p.Tunel.Karta, s => Dziennik($"[{p.Wpis.Nazwa}] {s}")));
+                if (p.Entry.Vxlan != null && IsAnotherVxlanActive(p)) throw new InvalidOperationException(T("VXLAN działa już w innym tunelu, a karta VXLAN jest jedna.", "VXLAN is already running in another tunnel, and there is only one VXLAN adapter."));
+                z = await Task.Run(() => MakePlan(p.Entry.ToProfile(), p.Tunnel.Adapter, s => Log($"[{p.Entry.Name}] {s}")));
             }
             catch (Exception e)
             {
-                if (p.Uwaga != e.Message) Dziennik(T($"[{p.Wpis.Nazwa}] Nie łączę: {e.Message}", $"[{p.Wpis.Nazwa}] Not connecting: {e.Message}"));   // raz, a nie co 20 sekund
-                p.Uwaga = e.Message;
+                if (p.Note != e.Message) Log(T($"[{p.Entry.Name}] Nie łączę: {e.Message}", $"[{p.Entry.Name}] Not connecting: {e.Message}"));   // once, not every 20 seconds
+                p.Note = e.Message;
                 return;
             }
-            if (p.Uwaga.Length > 0 || p.Tunel.Faza == Faza.Rozlaczony) Dziennik(T($"[{p.Wpis.Nazwa}] Łączę…", $"[{p.Wpis.Nazwa}] Connecting…"));
-            p.Uwaga = "";
-            if (_koniec || !p.Chciany || !SiecPozwala(p)) return;
-            await Laczenie(p.Tunel, z);
+            if (p.Note.Length > 0 || p.Tunnel.Phase == TunnelPhase.Disconnected) Log(T($"[{p.Entry.Name}] Łączę…", $"[{p.Entry.Name}] Connecting…"));
+            p.Note = "";
+            if (_stopping || !p.Wanted || !NetworkAllows(p)) return;
+            await ConnectTunnel(p.Tunnel, z);
         }
         finally
         {
-            p.WKolejce = false;
-            _laczenie.Release();
+            p.Queued = false;
+            _connectGate.Release();
         }
     }
 
-    private bool InnySieLaczy(Pozycja p)
+    private bool IsAnotherConnecting(ServiceItem p)
     {
-        lock (_zamek) return _tunele.Any(x => x != p && x.Tunel.Faza == Faza.Laczenie);
+        lock (_syncRoot) return _tunnels.Any(x => x != p && x.Tunnel.Phase == TunnelPhase.Connecting);
     }
 
-    private bool InnyVxlan(Pozycja p)
+    private bool IsAnotherVxlanActive(ServiceItem p)
     {
-        lock (_zamek) return _tunele.Any(x => x != p && x.Wpis.Vxlan != null && x.Tunel.Aktywny);
+        lock (_syncRoot) return _tunnels.Any(x => x != p && x.Entry.Vxlan != null && x.Tunnel.IsActive);
     }
 
-    public Odpowiedz Wykonaj(Rozkaz r)
+    public ServiceReply Execute(ServiceCommand r)
     {
-        if (r.Angielski is { } a) Angielski = a;
-        if (_nieczytany) throw new InvalidOperationException(BrakOdczytu);   // pusta lista wygladalaby jak usluga bez tuneli, a taka okno usuwa
-        if (r.Co != Rozkaz.Stan)
+        if (r.IsEnglish is { } a) IsEnglish = a;
+        if (_unreadable) throw new InvalidOperationException(UnreadableMessage);   // an empty list would look like a service without tunnels, and the window removes such a service
+        if (r.Action != ServiceCommand.GetState)
         {
-            Pozycja? p = r.Co is Rozkaz.Rozlacz or Rozkaz.Usun ? Znajdz(r.Id) : null;
-            bool chciany = p is { Chciany: true };
-            if (p != null) p.Chciany = false;   // od razu, zeby samoczynne laczenie ustapilo
-            // Ta sama kolejka co samoczynne laczenie. Inaczej tunel podmieniony w jego trakcie zostawilby proces, nad ktorym nikt nie panuje.
-            Interlocked.Increment(ref _czekaPolecen);
-            try { _laczenie.Wait(); }
-            finally { Interlocked.Decrement(ref _czekaPolecen); }
-            try { Zmien(r); }
-            catch when (r.Co == Rozkaz.Usun && p != null)
+            ServiceItem? p = r.Action is ServiceCommand.Disconnect or ServiceCommand.Remove ? Find(r.Id) : null;
+            bool wanted = p is { Wanted: true };
+            if (p != null) p.Wanted = false;   // at once, so that automatic connecting gives way
+            // The same queue as automatic connecting. Otherwise a tunnel replaced during it would leave a process nobody controls.
+            Interlocked.Increment(ref _waitingCommands);
+            try { _connectGate.Wait(); }
+            finally { Interlocked.Decrement(ref _waitingCommands); }
+            try { Apply(r); }
+            catch when (r.Action == ServiceCommand.Remove && p != null)
             {
-                (p.Chciany, p.NastepnaProba) = (chciany, 0);   // tunel zostal, wiec ma dzialac jak przedtem
+                (p.Wanted, p.NextAttempt) = (wanted, 0);   // the tunnel stayed, so it should work as before
                 throw;
             }
-            finally { _laczenie.Release(); }
+            finally { _connectGate.Release(); }
         }
-        return Migawka(r.PoLinii);
+        return Snapshot(r.AfterLine);
     }
 
-    private void Zmien(Rozkaz r)
+    private void Apply(ServiceCommand r)
     {
-        switch (r.Co)
+        switch (r.Action)
         {
-            case Rozkaz.Ustaw:
-                WpisUslugi w = r.Wpis ?? throw new InvalidOperationException(T("Brak tunelu.", "No tunnel given."));
-                if (Profil.Sprawdz(w.Nazwa, w.Tekst, w.Vxlan) is { } blad) throw new InvalidOperationException(blad);
-                lock (_zamek)
+            case ServiceCommand.Set:
+                ServiceEntry w = r.Entry ?? throw new InvalidOperationException(T("Brak tunelu.", "No tunnel given."));
+                if (TunnelProfile.Validate(w.Name, w.ConfigText, w.Vxlan) is { } error) throw new InvalidOperationException(error);
+                lock (_syncRoot)
                 {
-                    int i = _tunele.FindIndex(p => p.Wpis.Id == w.Id);
-                    if (i >= 0 && _tunele[i].Skrot == w.Skrot()) return;
-                    if (_tunele.Any(p => p.Wpis.Id != w.Id && p.Wpis.Nazwa.Equals(w.Nazwa, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException(T($"Usługa ma już inny tunel o nazwie „{w.Nazwa}”.", $"The service already has another tunnel named “{w.Nazwa}”."));
-                    // Wybranie zaufanych sieci wlacza samoczynne laczenie od razu, a nie od nastepnego startu. Poza tunelem, ktory okno dopiero oddaje:
-                    // moze go jeszcze samo trzymac.
-                    bool noweSieci = w.Sieci.Count > 0 && i >= 0 && (!_tunele[i].Wpis.Sieci.Select(s => s.Id).ToHashSet().SetEquals(w.Sieci.Select(s => s.Id)));
-                    bool chciany = noweSieci || (i < 0 ? r.Sila : _tunele[i].Chciany);
-                    Zapisz([.. _tunele.Where((_, n) => n != i).Select(p => (p.Wpis, p.Chciany)), (w, chciany)]);
-                    if (i < 0) _tunele.Add(Nowa(w, chciany));
-                    else if (!_tunele[i].Tunel.Aktywny) _tunele[i] = Nowa(w, chciany);
+                    int i = _tunnels.FindIndex(p => p.Entry.Id == w.Id);
+                    if (i >= 0 && _tunnels[i].Hash == w.ComputeHash()) return;
+                    if (_tunnels.Any(p => p.Entry.Id != w.Id && p.Entry.Name.Equals(w.Name, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException(T($"Usługa ma już inny tunel o nazwie „{w.Name}”.", $"The service already has another tunnel named “{w.Name}”."));
+                    // Choosing trusted networks turns automatic connecting on at once, not from the next start. Except for a tunnel the window is just handing over:
+                    // the window may still be holding it.
+                    bool networksChanged = w.Networks.Count > 0 && i >= 0 && (!_tunnels[i].Entry.Networks.Select(s => s.Id).ToHashSet().SetEquals(w.Networks.Select(s => s.Id)));
+                    bool wanted = networksChanged || (i < 0 ? r.Force : _tunnels[i].Wanted);
+                    Save([.. _tunnels.Where((_, n) => n != i).Select(p => (p.Entry, p.Wanted)), (w, wanted)]);
+                    if (i < 0) _tunnels.Add(CreateItem(w, wanted));
+                    else if (!_tunnels[i].Tunnel.IsActive) _tunnels[i] = CreateItem(w, wanted);
                     else
                     {
-                        // Dziala, wiec zmienil sie najwyzej wybor przy pokrywajacych sie sieciach albo zaufane sieci.
-                        (_tunele[i].Wpis, _tunele[i].Skrot, _tunele[i].Chciany) = (w, w.Skrot(), chciany);
-                        if (noweSieci) _tunele[i].Regula.OdNowa();
+                        // It is running, so at most the choice for overlapping networks or the trusted networks changed.
+                        (_tunnels[i].Entry, _tunnels[i].Hash, _tunnels[i].Wanted) = (w, w.ComputeHash(), wanted);
+                        if (networksChanged) _tunnels[i].Rule.Reset();
                     }
                 }
                 break;
-            case Rozkaz.Usun:
-                if (Znajdz(r.Id) is { } doUsuniecia)
+            case ServiceCommand.Remove:
+                if (Find(r.Id) is { } toRemove)
                 {
-                    doUsuniecia.Chciany = false;
-                    doUsuniecia.Tunel.Rozlacz(false).Wait();
-                    if (Ubijanie.KartaDziala(doUsuniecia.Tunel.Karta)) throw new InvalidOperationException(T($"Tunelu „{doUsuniecia.Wpis.Nazwa}” nie da się zakończyć, trzyma go sterownik. Pomoże restart komputera.", $"The tunnel “{doUsuniecia.Wpis.Nazwa}” cannot be ended because the driver is holding it. Restarting the computer will help."));
-                    lock (_zamek)
+                    toRemove.Wanted = false;
+                    toRemove.Tunnel.Disconnect(false).Wait();
+                    if (ProcessKiller.IsAdapterUp(toRemove.Tunnel.Adapter)) throw new InvalidOperationException(T($"Tunelu „{toRemove.Entry.Name}” nie da się zakończyć, trzyma go sterownik. Pomoże restart komputera.", $"The tunnel “{toRemove.Entry.Name}” cannot be ended because the driver is holding it. Restarting the computer will help."));
+                    lock (_syncRoot)
                     {
-                        Zapisz(_tunele.Where(x => x != doUsuniecia).Select(x => (x.Wpis, x.Chciany)));
-                        _tunele.Remove(doUsuniecia);
+                        Save(_tunnels.Where(x => x != toRemove).Select(x => (x.Entry, x.Wanted)));
+                        _tunnels.Remove(toRemove);
                     }
                 }
                 break;
-            case Rozkaz.Polacz:
-                Pozycja a = Znajdz(r.Id) ?? throw new InvalidOperationException(T("Usługa nie ma tego tunelu.", "The service does not have this tunnel."));
-                if (a.Tunel.Aktywny) break;
-                a.Regula.Decyzja();
-                (a.Chciany, a.Uwaga, a.NastepnaProba) = (true, "", Environment.TickCount64 + PonawiajCo * 1000);
-                Zlecenie z = r.Zlecenie ?? throw new InvalidOperationException(T("Brak zlecenia.", "No task given."));
-                // Konfiguracje bierzemy zawsze wlasna. Okno decyduje tylko o tym, ktore sieci ida w tunel.
-                (z.Id, z.Nazwa, z.WireGuard, z.Vxlan) = (a.Wpis.Id, a.Wpis.Nazwa, a.Wpis.Tekst, a.Wpis.Vxlan);
-                Dziennik(T($"[{a.Wpis.Nazwa}] Łączę na polecenie z okna…", $"[{a.Wpis.Nazwa}] Connecting on request from the window…"));
-                Laczenie(a.Tunel, z).Wait();
-                ZapiszWstrzymane();
+            case ServiceCommand.Connect:
+                ServiceItem a = Find(r.Id) ?? throw new InvalidOperationException(T("Usługa nie ma tego tunelu.", "The service does not have this tunnel."));
+                if (a.Tunnel.IsActive) break;
+                a.Rule.MarkManual();
+                (a.Wanted, a.Note, a.NextAttempt) = (true, "", Environment.TickCount64 + RetrySeconds * 1000);
+                WorkerRequest z = r.Request ?? throw new InvalidOperationException(T("Brak zlecenia.", "No task given."));
+                // The configuration is always our own. The window decides only which networks go through the tunnel.
+                (z.Id, z.Name, z.WireGuard, z.Vxlan) = (a.Entry.Id, a.Entry.Name, a.Entry.ConfigText, a.Entry.Vxlan);
+                Log(T($"[{a.Entry.Name}] Łączę na polecenie z okna…", $"[{a.Entry.Name}] Connecting on request from the window…"));
+                ConnectTunnel(a.Tunnel, z).Wait();
+                SavePaused();
                 break;
-            case Rozkaz.Rozlacz:
-                Pozycja b = Znajdz(r.Id) ?? throw new InvalidOperationException(T("Usługa nie ma tego tunelu.", "The service does not have this tunnel."));
-                b.Regula.Decyzja();
-                (b.Chciany, b.Uwaga) = (false, "");
-                b.Tunel.Rozlacz(r.Sila).Wait();
-                ZapiszWstrzymane();
+            case ServiceCommand.Disconnect:
+                ServiceItem b = Find(r.Id) ?? throw new InvalidOperationException(T("Usługa nie ma tego tunelu.", "The service does not have this tunnel."));
+                b.Rule.MarkManual();
+                (b.Wanted, b.Note) = (false, "");
+                b.Tunnel.Disconnect(r.Force).Wait();
+                SavePaused();
                 break;
-            default: throw new InvalidOperationException(T($"Usługa nie zna polecenia „{r.Co}”. Zaktualizuj ją.", $"The service does not know the command “{r.Co}”. Update it."));
+            default: throw new InvalidOperationException(T($"Usługa nie zna polecenia „{r.Action}”. Zaktualizuj ją.", $"The service does not know the command “{r.Action}”. Update it."));
         }
     }
 
-    private Pozycja? Znajdz(Guid id)
+    private ServiceItem? Find(Guid id)
     {
-        lock (_zamek) return _tunele.Find(p => p.Wpis.Id == id);
+        lock (_syncRoot) return _tunnels.Find(p => p.Entry.Id == id);
     }
 
-    private Odpowiedz Migawka(long poLinii)
+    private ServiceReply Snapshot(long afterLine)
     {
-        var o = new Odpowiedz();
-        lock (_zamek)
-            foreach (Pozycja p in _tunele)
+        var o = new ServiceReply();
+        lock (_syncRoot)
+            foreach (ServiceItem p in _tunnels)
             {
-                TunelProces t = p.Tunel;
-                bool blad = !t.Aktywny && p.Uwaga.Length > 0;
-                o.Tunele.Add(new StanWUsludze
+                TunnelProcess t = p.Tunnel;
+                bool error = !t.IsActive && p.Note.Length > 0;
+                o.Tunnels.Add(new ServiceTunnelState
                 {
-                    Id = p.Wpis.Id, Nazwa = p.Wpis.Nazwa, Skrot = p.Skrot, Faza = blad ? Faza.Blad : t.Faza, Blad = blad ? p.Uwaga : t.Blad, Ponownie = t.Ponownie,
-                    OdUtc = t.Od?.ToUniversalTime(), Stan = t.Stan, Trasy = t.Ostatnie?.Trasy ?? [],
+                    Id = p.Entry.Id, Name = p.Entry.Name, Hash = p.Hash, Phase = error ? TunnelPhase.Error : t.Phase, Error = error ? p.Note : t.Error, Reconnecting = t.Reconnecting,
+                    SinceUtc = t.Since?.ToUniversalTime(), Status = t.State, Routes = t.LastRequest?.Routes ?? [],
                 });
             }
-        lock (_dziennik)
+        lock (_log)
         {
-            o.Dziennik = [.. _dziennik.Where(l => l.Nr > poLinii || poLinii > _numer).Select(l => l.Tekst)];   // po restarcie uslugi numery ida od poczatku
-            o.NumerLinii = _numer;
+            o.Log = [.. _log.Where(l => l.Number > afterLine || afterLine > _lineNumber).Select(l => l.Text)];   // after a service restart the numbers start from the beginning
+            o.LineNumber = _lineNumber;
         }
         return o;
     }
 
-    public void Zakoncz()
+    public void Shutdown()
     {
-        _koniec = true;
-        Pozycja[] wszystkie;
-        lock (_zamek) wszystkie = [.. _tunele];
-        Task.WaitAll([.. wszystkie.Select(p => p.Tunel.Rozlacz(false))], 20_000);
+        _stopping = true;
+        ServiceItem[] all;
+        lock (_syncRoot) all = [.. _tunnels];
+        Task.WaitAll([.. all.Select(p => p.Tunnel.Disconnect(false))], 20_000);
     }
 }

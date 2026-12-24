@@ -2,148 +2,148 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 using Xunit;
 
-namespace FrogVXLAN.Testy;
+namespace FrogVXLAN.Tests;
 
-/// <summary>Karta w pamieci: test wklada ramki "z Windows" i odbiera to, co tunel oddal "do Windows".</summary>
-internal sealed class AtrapaKarty : IKartaRamek
+/// <summary>An in-memory adapter: the test puts in frames "from Windows" and collects what the tunnel passed "to Windows".</summary>
+internal sealed class FakeAdapter : IFrameAdapter
 {
-    private readonly BlockingCollection<byte[]> _zWindows = [];
-    public BlockingCollection<byte[]> DoWindows { get; } = [];
-    public bool Zwolniona { get; private set; }
+    private readonly BlockingCollection<byte[]> _fromWindows = [];
+    public BlockingCollection<byte[]> ToWindows { get; } = [];
+    public bool IsReleased { get; private set; }
 
-    public void Wyslij(byte[] ramka) => _zWindows.Add(ramka);
+    public void Send(byte[] frame) => _fromWindows.Add(frame);
 
-    public int Czytaj(Span<byte> bufor)
+    public int Read(Span<byte> buffer)
     {
         try
         {
-            byte[] r = _zWindows.Take();
-            r.CopyTo(bufor);
+            byte[] r = _fromWindows.Take();
+            r.CopyTo(buffer);
             return r.Length;
         }
         catch (InvalidOperationException) { return 0; }
     }
 
-    public bool Pisz(ReadOnlySpan<byte> ramka) { DoWindows.Add(ramka.ToArray()); return true; }
-    public void Przerwij() => _zWindows.CompleteAdding();
-    public void Dispose() => Zwolniona = true;
+    public bool Write(ReadOnlySpan<byte> frame) { ToWindows.Add(frame.ToArray()); return true; }
+    public void Interrupt() => _fromWindows.CompleteAdding();
+    public void Dispose() => IsReleased = true;
 }
 
-/// <summary>Prawdziwe UDP na petli zwrotnej: 127.0.0.1 i 127.0.0.2 udaja dwa komputery.</summary>
-public class TunelTesty
+/// <summary>Real UDP on the loopback: 127.0.0.1 and 127.0.0.2 pretend to be two computers.</summary>
+public class VxlanTunnelTests
 {
     private static readonly IPAddress A = IPAddress.Parse("127.0.0.1"), B = IPAddress.Parse("127.0.0.2"), C = IPAddress.Parse("127.0.0.3");
 
     private static int _port = 24789;
-    private static int NowyPort() => Interlocked.Increment(ref _port);
+    private static int FreePort() => Interlocked.Increment(ref _port);
 
-    private static byte[] Ramka(int dlugosc, byte wzor) => [.. Enumerable.Range(0, dlugosc).Select(i => (byte)(i + wzor))];
+    private static byte[] Frame(int length, byte pattern) => [.. Enumerable.Range(0, length).Select(i => (byte)(i + pattern))];
 
-    private static (Tunel, AtrapaKarty) Uruchom(IPAddress moj, IPAddress drugi, int port, uint vni)
+    private static (VxlanTunnel, FakeAdapter) Run(IPAddress mine, IPAddress second, int port, uint vni)
     {
-        var karta = new AtrapaKarty();
-        var t = new Tunel(karta, new IPEndPoint(drugi, port), vni, port);
-        t.Start(new Droga(moj, 0));
-        return (t, karta);
+        var adapter = new FakeAdapter();
+        var t = new VxlanTunnel(adapter, new IPEndPoint(second, port), vni, port);
+        t.Start(new NetworkPath(mine, 0));
+        return (t, adapter);
     }
 
-    private static void Czekaj(Func<bool> warunek) => Assert.True(SpinWait.SpinUntil(warunek, 3000), "Nie doczekano się wyniku.");
+    private static void WaitFor(Func<bool> condition) => Assert.True(SpinWait.SpinUntil(condition, 3000), "Nie doczekano się wyniku.");
 
     [Fact]
-    public void Dwie_instancje_wymieniaja_ramki_w_obie_strony()
+    public void Two_instances_exchange_frames_both_ways()
     {
-        int port = NowyPort();
-        var (ta, ka) = Uruchom(A, B, port, 46);
-        var (tb, kb) = Uruchom(B, A, port, 46);
+        int port = FreePort();
+        var (ta, ka) = Run(A, B, port, 46);
+        var (tb, kb) = Run(B, A, port, 46);
         using (ta) using (tb)
         {
             for (int i = 0; i < 200; i++)
             {
-                byte[] r1 = Ramka(i % 2 == 0 ? 42 : 1514, (byte)i), r2 = Ramka(1384, (byte)(i * 3));
-                ka.Wyslij(r1);
-                kb.Wyslij(r2);
-                Assert.True(kb.DoWindows.TryTake(out var u, 3000));
+                byte[] r1 = Frame(i % 2 == 0 ? 42 : 1514, (byte)i), r2 = Frame(1384, (byte)(i * 3));
+                ka.Send(r1);
+                kb.Send(r2);
+                Assert.True(kb.ToWindows.TryTake(out var u, 3000));
                 Assert.Equal(r1, u);
-                Assert.True(ka.DoWindows.TryTake(out u, 3000));
+                Assert.True(ka.ToWindows.TryTake(out u, 3000));
                 Assert.Equal(r2, u);
             }
-            Czekaj(() => ta.Liczniki.RamkiWyslane == 200);
-            Assert.Equal(200, ta.Liczniki.RamkiOdebrane);
-            Assert.Equal(200 * 1384, ta.Liczniki.BajtyOdebrane);
+            WaitFor(() => ta.Counters.FramesSent == 200);
+            Assert.Equal(200, ta.Counters.FramesReceived);
+            Assert.Equal(200 * 1384, ta.Counters.BytesReceived);
         }
-        Assert.True(ka.Zwolniona && kb.Zwolniona);
+        Assert.True(ka.IsReleased && kb.IsReleased);
     }
 
     [Fact]
-    public void Obcy_adres_i_obce_VNI_nie_trafiaja_do_karty_a_port_zrodlowy_moze_byc_dowolny()
+    public void Foreign_address_and_VNI_never_reach_the_adapter_but_any_source_port_does()
     {
-        int port = NowyPort();
-        var (t, k) = Uruchom(A, B, port, 46);
+        int port = FreePort();
+        var (t, k) = Run(A, B, port, 46);
         using (t)
         {
-            using var obcy = new UdpClient(new IPEndPoint(C, 0));
+            using var foreign = new UdpClient(new IPEndPoint(C, 0));
             using var vtep = new UdpClient(new IPEndPoint(B, 0));
-            var cel = new IPEndPoint(A, port);
-            byte[] dobry = new byte[68], zleVni = new byte[68];
-            Vxlan.Zapakuj(Ramka(60, 1), 46, dobry);
-            Vxlan.Zapakuj(Ramka(60, 1), 45, zleVni);
+            var target = new IPEndPoint(A, port);
+            byte[] good = new byte[68], wrongVni = new byte[68];
+            Vxlan.Pack(Frame(60, 1), 46, good);
+            Vxlan.Pack(Frame(60, 1), 45, wrongVni);
 
-            obcy.Send(dobry, cel);
-            Czekaj(() => t.Liczniki.OdrzuconeObcyAdres == 1);
-            vtep.Send(zleVni, cel);
-            Czekaj(() => t.Liczniki.OdrzuconeObceVni == 1);
-            vtep.Send(new byte[5], cel);
-            Czekaj(() => t.Liczniki.OdrzuconeUszkodzone == 1);
-            Assert.Empty(k.DoWindows);
+            foreign.Send(good, target);
+            WaitFor(() => t.Counters.RejectedForeignAddress == 1);
+            vtep.Send(wrongVni, target);
+            WaitFor(() => t.Counters.RejectedForeignVni == 1);
+            vtep.Send(new byte[5], target);
+            WaitFor(() => t.Counters.RejectedDamaged == 1);
+            Assert.Empty(k.ToWindows);
 
-            vtep.Send(dobry, cel);
-            Assert.True(k.DoWindows.TryTake(out var u, 3000));
-            Assert.Equal(Ramka(60, 1), u);
+            vtep.Send(good, target);
+            Assert.True(k.ToWindows.TryTake(out var u, 3000));
+            Assert.Equal(Frame(60, 1), u);
         }
     }
 
     [Fact]
-    public void Odbior_przezywa_zamkniety_port_po_drugiej_stronie()
+    public void Receiving_survives_a_closed_port_on_the_other_side()
     {
-        int port = NowyPort();
-        var (t, k) = Uruchom(A, B, port, 46);
+        int port = FreePort();
+        var (t, k) = Run(A, B, port, 46);
         using (t)
         {
-            // Po drugiej stronie nikt nie slucha, wiec Windows odpowiada "port nieosiagalny".
-            for (int i = 0; i < 5; i++) k.Wyslij(Ramka(60, 0));
-            Czekaj(() => t.Liczniki.RamkiWyslane == 5);
+            // Nobody listens on the other side, so Windows replies "port unreachable".
+            for (int i = 0; i < 5; i++) k.Send(Frame(60, 0));
+            WaitFor(() => t.Counters.FramesSent == 5);
             Thread.Sleep(100);
-            var (t2, k2) = Uruchom(B, A, port, 46);
+            var (t2, k2) = Run(B, A, port, 46);
             using (t2)
             {
-                k2.Wyslij(Ramka(60, 7));
-                Assert.True(k.DoWindows.TryTake(out var u, 3000));
-                Assert.Equal(Ramka(60, 7), u);
+                k2.Send(Frame(60, 7));
+                Assert.True(k.ToWindows.TryTake(out var u, 3000));
+                Assert.Equal(Frame(60, 7), u);
             }
         }
     }
 
     [Fact]
-    public void Wstrzymany_tunel_nic_nie_wysyla_a_po_wznowieniu_dziala()
+    public void Paused_tunnel_sends_nothing_and_works_after_resuming()
     {
-        int port = NowyPort();
-        var (ta, ka) = Uruchom(A, B, port, 46);
-        var (tb, kb) = Uruchom(B, A, port, 46);
+        int port = FreePort();
+        var (ta, ka) = Run(A, B, port, 46);
+        var (tb, kb) = Run(B, A, port, 46);
         using (ta) using (tb)
         {
-            ta.UstawDroge(null);
-            ka.Wyslij(Ramka(60, 1));
-            Assert.False(kb.DoWindows.TryTake(out _, 300));
-            ta.UstawDroge(new Droga(A, 0));
-            ka.Wyslij(Ramka(60, 2));
-            Assert.True(kb.DoWindows.TryTake(out var u, 3000));
-            Assert.Equal(Ramka(60, 2), u);
-            kb.Wyslij(Ramka(60, 3));
-            Assert.True(ka.DoWindows.TryTake(out u, 3000));
-            Assert.Equal(Ramka(60, 3), u);
+            ta.SetPath(null);
+            ka.Send(Frame(60, 1));
+            Assert.False(kb.ToWindows.TryTake(out _, 300));
+            ta.SetPath(new NetworkPath(A, 0));
+            ka.Send(Frame(60, 2));
+            Assert.True(kb.ToWindows.TryTake(out var u, 3000));
+            Assert.Equal(Frame(60, 2), u);
+            kb.Send(Frame(60, 3));
+            Assert.True(ka.ToWindows.TryTake(out u, 3000));
+            Assert.Equal(Frame(60, 3), u);
         }
     }
 }

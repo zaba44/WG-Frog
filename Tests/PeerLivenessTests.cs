@@ -1,192 +1,192 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Okna;
-using FrogVXLAN.Procesy;
-using FrogVXLAN.Usluga;
+using FrogVXLAN.Views;
+using FrogVXLAN.Processes;
+using FrogVXLAN.Service;
 using FrogVXLAN.WireGuard;
-using FrogVXLAN.Zabezpieczenia;
+using FrogVXLAN.Security;
 using Xunit;
 
-namespace FrogVXLAN.Testy;
+namespace FrogVXLAN.Tests;
 
-public class CzujnoscTesty
+public class PeerLivenessTests
 {
-    private readonly Czujnosc _c = new();
-    private long _teraz = 100_000;
+    private readonly PeerLiveness _c = new();
+    private long _now = 100_000;
 
-    /// <summary>Kolejne sekundy: ile bajtow wyszlo i przyszlo w kazdej.</summary>
-    private long? Sekundy(int ile, Func<int, (long Wyszlo, long Przyszlo)> ruch, string klucz = "a")
+    /// <summary>Consecutive seconds: how many bytes went out and came in during each.</summary>
+    private long? SecondsUntilSilent(int count, Func<int, (long SentNow, long ReceivedNow)> traffic, string key = "a")
     {
-        for (int i = 0; i < ile; i++)
+        for (int i = 0; i < count; i++)
         {
-            var (w, p) = ruch(i);
+            var (w, p) = traffic(i);
             (_w, _p) = (_w + w, _p + p);
-            _c.Dodaj([new StanWezla(klucz, _w, _p, null, null, [], 0)], _teraz += 1000);
+            _c.Add([new PeerStatus(key, _w, _p, null, null, [], 0)], _now += 1000);
         }
-        return _c.Milczy(klucz);
+        return _c.SilentFor(key);
     }
     private long _w, _p;
 
     [Fact]
-    public void Wysylanie_bez_odpowiedzi_zglasza_po_dwudziestu_paru_sekundach()
+    public void Sending_without_a_reply_is_reported_after_twenty_odd_seconds()
     {
-        Assert.Null(Sekundy(22, _ => (148, 0)));
-        Assert.Equal(22, Sekundy(1, _ => (148, 0)));
-        Assert.Equal(82, Sekundy(60, _ => (0, 0)));      // zostaje, choc juz nic nie wysylamy
-        Assert.Null(Sekundy(1, _ => (0, 92)));           // odpowiedz
+        Assert.Null(SecondsUntilSilent(22, _ => (148, 0)));
+        Assert.Equal(22, SecondsUntilSilent(1, _ => (148, 0)));
+        Assert.Equal(82, SecondsUntilSilent(60, _ => (0, 0)));   // it stays, although we no longer send anything
+        Assert.Null(SecondsUntilSilent(1, _ => (0, 92)));   // a reply
     }
 
     [Fact]
-    public void Ruch_w_jedna_strone_nie_jest_awaria() =>    // syslog: druga strona odsyla pusty pakiet co 10 s
-        Assert.Null(Sekundy(300, i => (400, i % 10 == 9 ? 32 : 0)));
+    public void One_way_traffic_is_not_a_failure() =>    // syslog: the other side sends back an empty packet every 10 s
+        Assert.Null(SecondsUntilSilent(300, i => (400, i % 10 == 9 ? 32 : 0)));
 
     [Fact]
-    public void Same_puste_pakiety_nie_wymagaja_odpowiedzi() =>
-        Assert.Null(Sekundy(600, i => (i % 25 == 0 ? 64 : 32, 0)));
+    public void Empty_packets_alone_need_no_reply() =>
+        Assert.Null(SecondsUntilSilent(600, i => (i % 25 == 0 ? 64 : 32, 0)));
 
     [Fact]
-    public void Zgubiony_pakiet_i_nowe_uzgodnienie_po_dwudziestu_sekundach_nie_alarmuja() =>
-        Assert.Null(Sekundy(60, i => i switch { 0 => (96, 0), 15 => (148, 0), 20 => (148, 0), 21 => (0, 92), _ => (0, 0) }));
+    public void Lost_packet_and_a_new_handshake_after_twenty_seconds_raise_no_alarm() =>
+        Assert.Null(SecondsUntilSilent(60, i => i switch { 0 => (96, 0), 15 => (148, 0), 20 => (148, 0), 21 => (0, 92), _ => (0, 0) }));
 
     [Fact]
-    public void Po_uspieniu_siec_ma_czas_wrocic()
+    public void After_sleep_the_network_has_time_to_return()
     {
-        Sekundy(10, _ => (148, 0));
-        _teraz += 3_600_000;
-        Assert.Null(Sekundy(15, _ => (148, 0)));
-        Assert.Null(Sekundy(21, _ => (148, 0)));
-        Assert.NotNull(Sekundy(5, _ => (148, 0)));       // a jesli nie wrocila, to jednak awaria
+        SecondsUntilSilent(10, _ => (148, 0));
+        _now += 3_600_000;
+        Assert.Null(SecondsUntilSilent(15, _ => (148, 0)));
+        Assert.Null(SecondsUntilSilent(21, _ => (148, 0)));
+        Assert.NotNull(SecondsUntilSilent(5, _ => (148, 0)));   // and if it did not return, it is a failure after all
     }
 
     [Fact]
-    public void Chwilowy_brak_drogi_bez_ruchu_nie_alarmuje()
+    public void Short_route_loss_without_traffic_raises_no_alarm()
     {
-        for (int i = 0; i < 60; i++) _c.Dodaj([new StanWezla("a", 0, 0, null, null, [], 0)], _teraz += 1000, _ => i is > 5 and < 15);
-        Assert.Null(_c.Milczy("a"));
+        for (int i = 0; i < 60; i++) _c.Add([new PeerStatus("a", 0, 0, null, null, [], 0)], _now += 1000, _ => i is > 5 and < 15);
+        Assert.Null(_c.SilentFor("a"));
     }
 
     [Fact]
-    public void Brak_drogi_do_serwera_to_tez_cisza()
+    public void No_route_to_the_server_is_silence_too()
     {
-        for (int i = 0; i < 30; i++) _c.Dodaj([new StanWezla("a", 0, 0, null, null, [], 0)], _teraz += 1000, _ => true);
-        Assert.NotNull(_c.Milczy("a"));
-        Assert.True(Siec.SystemSieci.JestTrasa(System.Net.IPAddress.Loopback));
-        Assert.True(Siec.SystemSieci.JestTrasa(System.Net.IPAddress.IPv6Loopback));
+        for (int i = 0; i < 30; i++) _c.Add([new PeerStatus("a", 0, 0, null, null, [], 0)], _now += 1000, _ => true);
+        Assert.NotNull(_c.SilentFor("a"));
+        Assert.True(Networking.WindowsNetwork.HasRoute(System.Net.IPAddress.Loopback));
+        Assert.True(Networking.WindowsNetwork.HasRoute(System.Net.IPAddress.IPv6Loopback));
     }
 
     [Fact]
-    public void Kazdy_wezel_jest_oceniany_osobno()
+    public void Each_peer_is_assessed_separately()
     {
-        for (int i = 1; i <= 40; i++) _c.Dodaj([new StanWezla("zywy", i * 500, i * 500, null, null, [], 0), new StanWezla("martwy", i * 148, 0, null, null, [], 0)], _teraz += 1000);
-        Assert.Null(_c.Milczy("zywy"));
-        Assert.NotNull(_c.Milczy("martwy"));
+        for (int i = 1; i <= 40; i++) _c.Add([new PeerStatus("zywy", i * 500, i * 500, null, null, [], 0), new PeerStatus("martwy", i * 148, 0, null, null, [], 0)], _now += 1000);
+        Assert.Null(_c.SilentFor("zywy"));
+        Assert.NotNull(_c.SilentFor("martwy"));
     }
 
     [Fact]
-    public void Licznik_od_zera_zaczyna_od_nowa()
+    public void Counter_reset_starts_over()
     {
-        Assert.NotNull(Sekundy(40, _ => (148, 0)));
+        Assert.NotNull(SecondsUntilSilent(40, _ => (148, 0)));
         _w = 0;
-        Assert.Null(Sekundy(1, _ => (0, 0)));
+        Assert.Null(SecondsUntilSilent(1, _ => (0, 0)));
     }
 
-    private static Zdarzenie[] Przebieg(Straznik s, params (Widok W, int Ile)[] kroki) =>
-        [.. kroki.SelectMany(k => Enumerable.Repeat(k.W, k.Ile)).Select(w => s.Ocen(w, false)).Where(z => z != Zdarzenie.Brak)];
+    private static TunnelEvent[] Run(TunnelWatcher s, params (TunnelView W, int Count)[] steps) =>
+        [.. steps.SelectMany(k => Enumerable.Repeat(k.W, k.Count)).Select(w => s.Observe(w, false)).Where(z => z != TunnelEvent.None)];
 
     [Fact]
-    public void Powiadamia_o_tunelu_ktory_nie_wstal()
+    public void Notifies_about_a_tunnel_that_never_came_up()
     {
-        Assert.Empty(Przebieg(new(), (Widok.Laczy, 15), (Widok.NieOdpowiada, 29)));
-        // Proby co 20 sekund nie moga zerowac licznika ani powtarzac wiadomosci.
-        Assert.Equal([Zdarzenie.NieUdaloSie, Zdarzenie.Polaczone], Przebieg(new(), (Widok.Blad, 20), (Widok.Laczy, 3), (Widok.Blad, 20), (Widok.Laczy, 3), (Widok.Blad, 60), (Widok.Polaczony, 5)));
-        Assert.Empty(Przebieg(new(), (Widok.Blad, 20), (Widok.Laczy, 3), (Widok.Polaczony, 5)));
-        var patrzy = new Straznik();
-        for (int i = 0; i < 100; i++) Assert.Equal(Zdarzenie.Brak, patrzy.Ocen(Widok.Blad, true));
-        Assert.Equal(Zdarzenie.NieUdaloSie, patrzy.Ocen(Widok.Blad, false));
-    }
-
-    [Fact]
-    public void Powiadamia_raz_o_zerwaniu_i_o_powrocie()
-    {
-        Assert.Equal([Zdarzenie.Zerwane, Zdarzenie.Wrocilo], Przebieg(new(), (Widok.Polaczony, 5), (Widok.NieOdpowiada, 2), (Widok.Bezczynny, 9), (Widok.NieOdpowiada, 50), (Widok.Bezczynny, 9), (Widok.NieOdpowiada, 50), (Widok.Polaczony, 5)));
-        Assert.Empty(Przebieg(new(), (Widok.Polaczony, 5), (Widok.NieOdpowiada, 2), (Widok.Bezczynny, 9), (Widok.NieOdpowiada, 2)));
-        Assert.Empty(Przebieg(new(), (Widok.Polaczony, 5), (Widok.Rozlacza, 1), (Widok.Rozlaczony, 5), (Widok.Blad, 5)));
+        Assert.Empty(Run(new(), (TunnelView.Connecting, 15), (TunnelView.NotResponding, 29)));
+        // Attempts every 20 seconds must not reset the counter or repeat the message.
+        Assert.Equal([TunnelEvent.Failed, TunnelEvent.Connected], Run(new(), (TunnelView.Error, 20), (TunnelView.Connecting, 3), (TunnelView.Error, 20), (TunnelView.Connecting, 3), (TunnelView.Error, 60), (TunnelView.Connected, 5)));
+        Assert.Empty(Run(new(), (TunnelView.Error, 20), (TunnelView.Connecting, 3), (TunnelView.Connected, 5)));
+        var watching = new TunnelWatcher();
+        for (int i = 0; i < 100; i++) Assert.Equal(TunnelEvent.None, watching.Observe(TunnelView.Error, true));
+        Assert.Equal(TunnelEvent.Failed, watching.Observe(TunnelView.Error, false));
     }
 
     [Fact]
-    public void Dziennik_zostawia_trzy_poprzednie_pliki()
+    public void Notifies_once_about_loss_and_return()
     {
-        string folder = Directory.CreateTempSubdirectory("wgfrog").FullName, plik = Path.Combine(folder, "WG-Frog.log");
+        Assert.Equal([TunnelEvent.Lost, TunnelEvent.Restored], Run(new(), (TunnelView.Connected, 5), (TunnelView.NotResponding, 2), (TunnelView.Idle, 9), (TunnelView.NotResponding, 50), (TunnelView.Idle, 9), (TunnelView.NotResponding, 50), (TunnelView.Connected, 5)));
+        Assert.Empty(Run(new(), (TunnelView.Connected, 5), (TunnelView.NotResponding, 2), (TunnelView.Idle, 9), (TunnelView.NotResponding, 2)));
+        Assert.Empty(Run(new(), (TunnelView.Connected, 5), (TunnelView.Disconnecting, 1), (TunnelView.Disconnected, 5), (TunnelView.Error, 5)));
+    }
+
+    [Fact]
+    public void Log_keeps_three_previous_files()
+    {
+        string folder = Directory.CreateTempSubdirectory("wgfrog").FullName, file = Path.Combine(folder, "WG-Frog.log");
         try
         {
             for (int i = 1; i <= 6; i++)
             {
-                PlikDziennika.Dopisz(plik, "nr " + i);
-                File.AppendAllText(plik, new string('x', PlikDziennika.Limit));
+                LogFile.Append(file, "nr " + i);
+                File.AppendAllText(file, new string('x', LogFile.SizeLimit));
             }
-            PlikDziennika.Dopisz(plik, "ostatni");
+            LogFile.Append(file, "ostatni");
             Assert.Equal(["WG-Frog.1.log", "WG-Frog.2.log", "WG-Frog.3.log", "WG-Frog.log"], Directory.GetFiles(folder).Select(Path.GetFileName).Order());
-            Assert.StartsWith("ostatni", File.ReadAllText(plik));
-            Assert.StartsWith("nr 6", File.ReadAllText(PlikDziennika.Numer(plik, 1)));
-            Assert.StartsWith("nr 4", File.ReadAllText(PlikDziennika.Numer(plik, 3)));
+            Assert.StartsWith("ostatni", File.ReadAllText(file));
+            Assert.StartsWith("nr 6", File.ReadAllText(LogFile.Numbered(file, 1)));
+            Assert.StartsWith("nr 4", File.ReadAllText(LogFile.Numbered(file, 3)));
 
-            File.AppendAllText(plik, new string('x', PlikDziennika.Limit));
-            using (new FileStream(PlikDziennika.Numer(plik, 2), FileMode.Open, FileAccess.Read, FileShare.Read)) PlikDziennika.Dopisz(plik, "mimo blokady");
-            Assert.EndsWith("mimo blokady" + Environment.NewLine, File.ReadAllText(plik));
+            File.AppendAllText(file, new string('x', LogFile.SizeLimit));
+            using (new FileStream(LogFile.Numbered(file, 2), FileMode.Open, FileAccess.Read, FileShare.Read)) LogFile.Append(file, "mimo blokady");
+            Assert.EndsWith("mimo blokady" + Environment.NewLine, File.ReadAllText(file));
         }
         finally { Directory.Delete(folder, true); }
     }
 
     [Fact]
-    public void Mtu_mowi_czego_dotyczy()
+    public void Mtu_says_what_it_belongs_to()
     {
-        var t = new TunelProces(new Profil(), _ => { });
-        Assert.Equal("MTU: —", KartaPolaczenia.Mtu(t));
-        t.Stan = new StanTunelu { Mtu = 1420 };
-        Assert.Equal("MTU: WireGuard 1420", KartaPolaczenia.Mtu(t));
-        t.Stan = new StanTunelu { Mtu = 1420, VxlanMtu = 1370 };
-        Assert.Equal("MTU: WireGuard 1420 · VXLAN 1370", KartaPolaczenia.Mtu(t));
+        var t = new TunnelProcess(new TunnelProfile(), _ => { });
+        Assert.Equal("MTU: —", ConnectionCard.MtuText(t));
+        t.State = new TunnelStatus { Mtu = 1420 };
+        Assert.Equal("MTU: WireGuard 1420", ConnectionCard.MtuText(t));
+        t.State = new TunnelStatus { Mtu = 1420, VxlanMtu = 1370 };
+        Assert.Equal("MTU: WireGuard 1420 · VXLAN 1370", ConnectionCard.MtuText(t));
     }
 }
 
-public class StartZWindowsTesty
+public class WindowsStartupTests
 {
     [Theory]
     [InlineData(@"C:\Narzedzia\WG-Frog\", @"C:\Narzedzia\WG-Frog")]
     [InlineData(@"C:\A & B\Żaba folder", @"C:\A & B\Żaba folder")]
     [InlineData(@"E:\", @"E:\.")]
-    public void Folder_danych_wraca_z_zadania(string folder, string zapisany)
+    public void Data_folder_comes_back_from_the_task(string folder, string savedPath)
     {
-        string xml = StartZWindows.Xml("S-1-5-21-1", StartZWindows.Starter, StartZWindows.Argumenty(folder)).Replace("UTF-16", "UTF-8");
-        Assert.Equal(zapisany, StartZWindows.ZXml(xml)!.Dane);
-        Assert.True(StartZWindows.TenSam(folder, zapisany));
+        string xml = WindowsStartup.BuildXml("S-1-5-21-1", WindowsStartup.LauncherPath, WindowsStartup.BuildArguments(folder)).Replace("UTF-16", "UTF-8");
+        Assert.Equal(savedPath, WindowsStartup.ParseXml(xml)!.DataFolder);
+        Assert.True(WindowsStartup.IsSamePath(folder, savedPath));
     }
 
     [Fact]
-    public void Zadanie_starej_wersji_nie_uchodzi_za_bezpieczne()
+    public void Task_of_an_old_version_is_not_taken_for_a_safe_one()
     {
-        var stare = StartZWindows.ZXml(StartZWindows.Xml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8"))!;
-        Assert.Null(stare.Dane);
-        Assert.Equal(@"C:\Narzedzia", stare.Folder);
-        Assert.True(stare.Wlaczone);
-        string xml = StartZWindows.Xml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8");
-        Assert.False(StartZWindows.ZXml(xml.Replace("HighestAvailable", "LeastPrivilege"))!.Wlaczone);
-        Assert.False(StartZWindows.ZXml(xml.Replace("<Priority>", "<Enabled>false</Enabled><Priority>"))!.Wlaczone);
-        // Sam parametr nie wystarcza, liczy sie uruchamiany plik.
-        Assert.Null(StartZWindows.ZXml(StartZWindows.Xml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", StartZWindows.Argumenty(@"C:\X")).Replace("UTF-16", "UTF-8"))!.Dane);
+        var old = WindowsStartup.ParseXml(WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8"))!;
+        Assert.Null(old.DataFolder);
+        Assert.Equal(@"C:\Narzedzia", old.Folder);
+        Assert.True(old.Enabled);
+        string xml = WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", "--zasobnik").Replace("UTF-16", "UTF-8");
+        Assert.False(WindowsStartup.ParseXml(xml.Replace("HighestAvailable", "LeastPrivilege"))!.Enabled);
+        Assert.False(WindowsStartup.ParseXml(xml.Replace("<Priority>", "<Enabled>false</Enabled><Priority>"))!.Enabled);
+        // The parameter alone is not enough; the file being started counts.
+        Assert.Null(WindowsStartup.ParseXml(WindowsStartup.BuildXml("S-1-5-21-1", @"C:\Narzedzia\WG-Frog.exe", WindowsStartup.BuildArguments(@"C:\X")).Replace("UTF-16", "UTF-8"))!.DataFolder);
     }
 
     [Fact]
-    public void Dane_bez_praw_administratora_da_sie_zapisac_i_odczytac()
+    public void Data_can_be_saved_and_read_without_administrator_rights()
     {
-        string folder = Directory.CreateTempSubdirectory("wgfrog").FullName, plik = Path.Combine(folder, "a.json");
+        string folder = Directory.CreateTempSubdirectory("wgfrog").FullName, file = Path.Combine(folder, "a.json");
         try
         {
-            Assert.True(Dane.Zapisywalny(folder));
-            Dane.BezPraw(() => { ZapisPliku.Calosc(plik, [1, 2, 3]); ZapisPliku.Calosc(plik, [4]); return 0; });
-            Assert.Equal([4], File.ReadAllBytes(plik));
-            Assert.Equal([plik], Directory.GetFiles(folder));
-            Assert.False(Dane.Zapisywalny(Environment.SystemDirectory));      // takze, gdy test dziala jako administrator
-            Assert.ThrowsAny<UnauthorizedAccessException>(() => Dane.BezPraw(() => { ZapisPliku.Calosc(Path.Combine(Environment.SystemDirectory, "wgfrog-test.txt"), [1]); return 0; }));
+            Assert.True(UserData.IsWritable(folder));
+            UserData.Unprivileged(() => { FileSaver.Save(file, [1, 2, 3]); FileSaver.Save(file, [4]); return 0; });
+            Assert.Equal([4], File.ReadAllBytes(file));
+            Assert.Equal([file], Directory.GetFiles(folder));
+            Assert.False(UserData.IsWritable(Environment.SystemDirectory));   // also when the test runs as administrator
+            Assert.ThrowsAny<UnauthorizedAccessException>(() => UserData.Unprivileged(() => { FileSaver.Save(Path.Combine(Environment.SystemDirectory, "wgfrog-test.txt"), [1]); return 0; }));
         }
         finally { Directory.Delete(folder, true); }
     }

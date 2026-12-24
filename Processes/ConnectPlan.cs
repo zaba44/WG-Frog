@@ -1,40 +1,40 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Net;
-using FrogVXLAN.Siec;
+using FrogVXLAN.Networking;
 using FrogVXLAN.WireGuard;
 
-namespace FrogVXLAN.Procesy;
+namespace FrogVXLAN.Processes;
 
-/// <summary>Sieci pokrywaja sie z innym polaczeniem, a uzytkownik jeszcze nie wybral, co z tym zrobic.</summary>
-public sealed class NierozstrzygnietaKolizja(string opis) : Exception(T("Sieci się pokrywają. ", "Networks overlap. ") + opis + T(" Włącz ten tunel ręcznie i wybierz, co zrobić.", " Turn this tunnel on manually and choose what to do."));
+/// <summary>The networks overlap another connection and the user has not chosen yet what to do about it.</summary>
+public sealed class UnresolvedCollisionException(string description) : Exception(T("Sieci się pokrywają. ", "Networks overlap. ") + description + T(" Włącz ten tunel ręcznie i wybierz, co zrobić.", " Turn this tunnel on manually and choose what to do."));
 
-/// <summary>Laczenie bez uzytkownika przed ekranem, w oknie i w usludze: uzywa tylko tego, co juz kiedys wybral.</summary>
-public static class Plan
+/// <summary>Connecting without a user at the screen, in the window and in the service: uses only what the user has already chosen.</summary>
+public static class ConnectPlan
 {
-    public static Zlecenie Samoczynnie(Profil p, string karta, Action<string> dziennik)
+    public static WorkerRequest Automatic(TunnelProfile p, string adapter, Action<string> log)
     {
-        if (p.Vxlan != null && InstalatorKarty.Znajdz() == null) throw new InvalidOperationException(T("Nie ma karty VXLAN. Załóż ją w ustawieniach.", "There is no VXLAN adapter. Create it in Settings."));
-        var z = new Zlecenie { Nazwa = p.Nazwa, Id = p.Id, WireGuard = p.Tekst, Vxlan = p.Vxlan };
-        if (!p.MaWireGuard) return z;
-        KonfiguracjaWg k = KonfiguracjaWg.Parsuj(z.WireGuard);
-        z.Dns = p.Vxlan == null || !p.TylkoVxlan;
-        Rozstrzygnij(z, p, p.Trasy(k), [.. k.Adresy.Select(a => a.Siec)], Kolizje.Zajete(karta), Kolizje.Nietykalne(), Kolizje.Bramy(), dziennik);
+        if (p.Vxlan != null && AdapterInstaller.Find() == null) throw new InvalidOperationException(T("Nie ma karty VXLAN. Załóż ją w ustawieniach.", "There is no VXLAN adapter. Create it in Settings."));
+        var z = new WorkerRequest { Name = p.Name, Id = p.Id, WireGuard = p.ConfigText, Vxlan = p.Vxlan };
+        if (!p.HasWireGuard) return z;
+        WireGuardConfig k = WireGuardConfig.Parse(z.WireGuard);
+        z.Dns = p.Vxlan == null || !p.OnlyVxlan;
+        Settle(z, p, p.RoutesFor(k), [.. k.Addresses.Select(a => a.Network)], RouteCollisions.Occupied(adapter), RouteCollisions.ProtectedAddresses(), RouteCollisions.Gateways(), log);
         return z;
     }
 
-    internal static void Rozstrzygnij(Zlecenie z, Profil p, List<IPNetwork> trasy, IPNetwork[] adresy, List<SiecZajeta> zajete, HashSet<IPAddress> nietykalne, HashSet<IPAddress> bramy, Action<string> dziennik)
+    internal static void Settle(WorkerRequest z, TunnelProfile p, List<IPNetwork> routes, IPNetwork[] addresses, List<OccupiedNetwork> occupied, HashSet<IPAddress> protectedAddresses, HashSet<IPAddress> gateways, Action<string> log)
     {
-        var (kolizje, zgodne) = Kolizje.Podziel(Kolizje.Nowego(trasy, adresy, zajete), p.CalaSiec, bramy);
-        foreach (Kolizja k in zgodne) dziennik(T($"{k.Informacja} Tak wybrano poprzednio.", $"{k.Informacja} This is what you chose before."));
-        if (kolizje.Count > 0)
+        var (collisions, accepted) = RouteCollisions.Split(RouteCollisions.FindForNew(routes, addresses, occupied), p.WholeNetworks, gateways);
+        foreach (RouteCollision k in accepted) log(T($"{k.Notice} Tak wybrano poprzednio.", $"{k.Notice} This is what you chose before."));
+        if (collisions.Count > 0)
         {
-            IPNetwork[] zle = [.. kolizje.Select(x => x.Nowa).Distinct()];
-            List<IPAddress> wybrane = Kolizje.WybranePoprzednio(p, zle, nietykalne);
-            if (wybrane.Count == 0 || Kolizje.SprawdzAdresy(wybrane, trasy, nietykalne, zajete) != null) throw new NierozstrzygnietaKolizja(string.Join(" ", kolizje.Select(k => k.Opis)));
-            dziennik(T($"Używam adresów wybranych poprzednio: {string.Join(", ", wybrane)}.", $"Using the addresses chosen before: {string.Join(", ", wybrane)}."));
-            trasy = Kolizje.Zawez(trasy, zle, wybrane);
-            z.AdresyJakoHost = adresy.Any(a => zle.Any(s => s.Zawiera(a)));
+            IPNetwork[] colliding = [.. collisions.Select(x => x.New).Distinct()];
+            List<IPAddress> selected = RouteCollisions.ChosenBefore(p, colliding, protectedAddresses);
+            if (selected.Count == 0 || RouteCollisions.ValidateAddresses(selected, routes, protectedAddresses, occupied) != null) throw new UnresolvedCollisionException(string.Join(" ", collisions.Select(k => k.Description)));
+            log(T($"Używam adresów wybranych poprzednio: {string.Join(", ", selected)}.", $"Using the addresses chosen before: {string.Join(", ", selected)}."));
+            routes = RouteCollisions.Narrow(routes, colliding, selected);
+            z.AddressesAsHosts = addresses.Any(a => colliding.Any(s => s.ContainsNetwork(a)));
         }
-        z.Trasy = [.. trasy.Select(s => s.ToString())];
+        z.Routes = [.. routes.Select(s => s.ToString())];
     }
 }

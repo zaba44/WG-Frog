@@ -1,171 +1,171 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Kontrolki;
-using FrogVXLAN.Zabezpieczenia;
-using static FrogVXLAN.Kontrolki.Wyglad;
+using FrogVXLAN.Ui;
+using FrogVXLAN.Security;
+using static FrogVXLAN.Ui.Look;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-/// <summary>Pole na PIN albo haslo glowne. Ta sama tresc na ekranie blokady i w malym oknie nad programem.</summary>
-internal sealed class Odblokowanie : Stos
+/// <summary>The PIN or master password field. The same content on the lock page and in the small dialog over the program.</summary>
+internal sealed class UnlockPanel : StackLayout
 {
-    private readonly Sejf _sejf;
-    private readonly Func<bool> _zapisz;
-    private readonly Action _dobrze;
-    private readonly Napis _opis = new("", 14, 0, Opis), _blad = new("", 13, 0, Uwaga);
-    private readonly Pole _pole = new("");
-    private readonly Przycisk _zamiana;
-    private readonly Rzad _wierszZamiany;
-    private bool _haslo;
+    private readonly Vault _vault;
+    private readonly Func<bool> _save;
+    private readonly Action _onSuccess;
+    private readonly TextLabel _description = new("", 14, 0, Muted), _error = new("", 13, 0, Warn);
+    private readonly TextField _field = new("");
+    private readonly ActionButton _switchButton;
+    private readonly RowLayout _switchRow;
+    private bool _passwordMode;
 
-    /// <param name="zapisz">Zapis pliku: licznik prob musi przetrwac zabicie programu.</param>
-    /// <param name="tylkoHaslo">Zmiana zabezpieczen wymaga hasla, PIN nie wystarcza.</param>
-    public Odblokowanie(Sejf sejf, Func<bool> zapisz, Action dobrze, bool tylkoHaslo = false, Przycisk? anuluj = null)
+    /// <param name="save">Saves the file: the attempt counter must survive killing the program.</param>
+    /// <param name="passwordOnly">Changing security settings needs the password; the PIN is not enough.</param>
+    public UnlockPanel(Vault vault, Func<bool> save, Action onSuccess, bool passwordOnly = false, ActionButton? cancel = null)
     {
-        (_sejf, _zapisz, _dobrze) = (sejf, zapisz, dobrze);
-        Odstep = 12;
-        _pole.Wnetrze.UseSystemPasswordChar = true;
-        _pole.Wnetrze.KeyDown += (_, e) =>
+        (_vault, _save, _onSuccess) = (vault, save, onSuccess);
+        Gap = 12;
+        _field.Inner.UseSystemPasswordChar = true;
+        _field.Inner.KeyDown += (_, e) =>
         {
             if (e.KeyCode != Keys.Enter) return;
             e.SuppressKeyPress = e.Handled = true;
-            Sprawdz();
+            Submit();
         };
-        _zamiana = new Przycisk("", () => Ustaw(!_haslo), Rodzaj.Plaski);
-        _wierszZamiany = new Rzad(_zamiana);
-        _wierszZamiany.Pomijaj(tylkoHaslo || !sejf.PinDziala);
-        Control[] przyciski = anuluj == null ? [new Przycisk(T("Odblokuj", "Unlock"), Sprawdz, Rodzaj.Glowny)] : [anuluj, new Przycisk(T("Odblokuj", "Unlock"), Sprawdz, Rodzaj.Glowny)];
-        Controls.AddRange([_opis, _pole, _blad, new Rzad([_wierszZamiany, new Rozpychacz(), .. przyciski])]);
-        Ustaw(tylkoHaslo || !sejf.PinDziala);
+        _switchButton = new ActionButton("", () => SetMode(!_passwordMode), ButtonKind.Flat);
+        _switchRow = new RowLayout(_switchButton);
+        _switchRow.Skip(passwordOnly || !vault.PinWorks);
+        Control[] buttons = cancel == null ? [new ActionButton(T("Odblokuj", "Unlock"), Submit, ButtonKind.Primary)] : [cancel, new ActionButton(T("Odblokuj", "Unlock"), Submit, ButtonKind.Primary)];
+        Controls.AddRange([_description, _field, _error, new RowLayout([_switchRow, new Spacer(), .. buttons])]);
+        SetMode(passwordOnly || !vault.PinWorks);
     }
 
-    private void Ustaw(bool haslo)
+    private void SetMode(bool password)
     {
-        _haslo = haslo;
-        _opis.Ustaw(!haslo ? T("Podaj PIN.", "Enter your PIN.")
-            : _sejf.Obcy ? T("Te tunele zapisano na innym komputerze albo koncie Windows. Podaj hasło główne, a program przypisze je do tego komputera.", "These tunnels were saved on another computer or Windows account. Enter the master password and the program will assign them to this computer.")
-            : !_sejf.Otwarty ? T("Podaj hasło główne, żeby odszyfrować tunele.", "Enter the master password to decrypt the tunnels.")
-            : _sejf.Zasady.MaPin && !_sejf.PinDziala ? T("PIN został zablokowany po 5 błędnych próbach. Podaj hasło główne.", "The PIN is blocked after 5 wrong attempts. Enter the master password.")
+        _passwordMode = password;
+        _description.SetText(!password ? T("Podaj PIN.", "Enter your PIN.")
+            : _vault.IsForeign ? T("Te tunele zapisano na innym komputerze albo koncie Windows. Podaj hasło główne, a program przypisze je do tego komputera.", "These tunnels were saved on another computer or Windows account. Enter the master password and the program will assign them to this computer.")
+            : !_vault.IsOpen ? T("Podaj hasło główne, żeby odszyfrować tunele.", "Enter the master password to decrypt the tunnels.")
+            : _vault.Rules.HasPin && !_vault.PinWorks ? T("PIN został zablokowany po 5 błędnych próbach. Podaj hasło główne.", "The PIN is blocked after 5 wrong attempts. Enter the master password.")
             : T("Podaj hasło główne.", "Enter the master password."));
-        _zamiana.Ustaw(haslo ? T("Użyj PIN-u", "Use PIN") : T("Użyj hasła głównego", "Use master password"));
-        _pole.Wnetrze.AccessibleName = haslo ? T("Hasło główne", "Master password") : T("PIN", "PIN");
-        Blad("");
-        _pole.Wartosc = "";
-        Fokus();
+        _switchButton.SetText(password ? T("Użyj PIN-u", "Use PIN") : T("Użyj hasła głównego", "Use master password"));
+        _field.Inner.AccessibleName = password ? T("Hasło główne", "Master password") : T("PIN", "PIN");
+        ShowError("");
+        _field.Value = "";
+        FocusField();
     }
 
-    private void Blad(string t)
+    private void ShowError(string t)
     {
-        _blad.Ustaw(t);
-        _blad.Pomin = t.Length == 0;
-        Przelicz(_blad);
+        _error.SetText(t);
+        _error.Skipped = t.Length == 0;
+        Relayout(_error);
     }
 
-    public void Fokus() => _pole.Wnetrze.Focus();
+    public void FocusField() => _field.Inner.Focus();
 
-    private void Sprawdz()
+    private void Submit()
     {
-        string t = _pole.Wartosc;
+        string t = _field.Value;
         if (t.Length == 0) return;
-        _pole.Wartosc = "";
-        if (_haslo)
+        _field.Value = "";
+        if (_passwordMode)
         {
             Cursor = Cursors.WaitCursor;
-            bool ok = _sejf.OtworzHaslem(t);
+            bool ok = _vault.OpenWithPassword(t);
             Cursor = Cursors.Default;
-            if (!ok) { Blad(T("Hasło się nie zgadza.", "Wrong password.")); return; }
-            _zapisz();   // nowa koperta konta albo wyzerowany licznik
-            _dobrze();
+            if (!ok) { ShowError(T("Hasło się nie zgadza.", "Wrong password.")); return; }
+            _save();   // a new account envelope or a reset counter
+            _onSuccess();
             return;
         }
-        switch (_sejf.SprawdzPin(t, _zapisz))
+        switch (_vault.CheckPin(t, _save))
         {
-            case WynikPinu.Dobry: _dobrze(); break;
-            case WynikPinu.Zly: Blad(T($"Zły PIN. Zostało prób: {_sejf.ZostaloProb}.", $"Wrong PIN. Attempts left: {_sejf.ZostaloProb}.")); break;
-            case WynikPinu.BezZapisu:
-                _wierszZamiany.Pomijaj(true);
-                Ustaw(true);
-                Blad(T("Nie udało się zapisać licznika prób, więc PIN teraz nie działa.", "The attempt counter could not be saved, so the PIN does not work right now."));
+            case PinResult.Correct: _onSuccess(); break;
+            case PinResult.Wrong: ShowError(T($"Zły PIN. Zostało prób: {_vault.AttemptsLeft}.", $"Wrong PIN. Attempts left: {_vault.AttemptsLeft}.")); break;
+            case PinResult.NotSaved:
+                _switchRow.Skip(true);
+                SetMode(true);
+                ShowError(T("Nie udało się zapisać licznika prób, więc PIN teraz nie działa.", "The attempt counter could not be saved, so the PIN does not work right now."));
                 break;
             default:
-                _wierszZamiany.Pomijaj(true);
-                Ustaw(true);
+                _switchRow.Skip(true);
+                SetMode(true);
                 break;
         }
     }
 }
 
-/// <summary>Zaslania caly program do czasu podania PIN-u albo hasla.</summary>
-internal sealed class StronaBlokady : Strona
+/// <summary>Covers the whole program until the PIN or the password is entered.</summary>
+internal sealed class LockPage : Page
 {
-    private readonly (Sejf Sejf, Func<bool> Zapisz, Action Dobrze) _d;
-    private readonly Karta _karta;
-    private readonly Odblokowanie _pole;
+    private readonly (Vault Vault, Func<bool> Save, Action OnSuccess) _d;
+    private readonly Card _card;
+    private readonly UnlockPanel _field;
 
-    private sealed class Glowa : Control
+    private sealed class FrogHead : Control
     {
-        public Glowa() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        public FrogHead() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         public override Size GetPreferredSize(Size m) => new(S(110), S(110));
-        protected override void OnPaint(PaintEventArgs e) => RysujObraz(e.Graphics, Zaba, new Rectangle((Width - Height) / 2, 0, Height, Height));
+        protected override void OnPaint(PaintEventArgs e) => DrawPicture(e.Graphics, FrogImage, new Rectangle((Width - Height) / 2, 0, Height, Height));
     }
 
-    public StronaBlokady(Sejf sejf, Func<bool> zapisz, Action dobrze)
+    public LockPage(Vault vault, Func<bool> save, Action onSuccess)
     {
-        _d = (sejf, zapisz, dobrze);
-        _pole = new Odblokowanie(sejf, zapisz, dobrze);
-        _karta = new Karta(new Glowa(), new Napis(T("WG-Frog jest zablokowany", "WG-Frog is locked"), 22, 2), _pole) { Odstep = 14, Padding = new Padding(S(24)) };
-        Controls.Add(_karta);
+        _d = (vault, save, onSuccess);
+        _field = new UnlockPanel(vault, save, onSuccess);
+        _card = new Card(new FrogHead(), new TextLabel(T("WG-Frog jest zablokowany", "WG-Frog is locked"), 22, 2), _field) { Gap = 14, Padding = new Padding(S(24)) };
+        Controls.Add(_card);
     }
 
     protected override void OnLayout(LayoutEventArgs e)
     {
-        if (_karta == null) return;
-        int w = Math.Min(Width - S(40), S(440)), h = _karta.GetPreferredSize(new Size(w, 0)).Height;
-        _karta.SetBounds((Width - w) / 2, Math.Max(S(10), (Height - h) / 2 - S(20)), w, h);
+        if (_card == null) return;
+        int w = Math.Min(Width - S(40), S(440)), h = _card.GetPreferredSize(new Size(w, 0)).Height;
+        _card.SetBounds((Width - w) / 2, Math.Max(S(10), (Height - h) / 2 - S(20)), w, h);
     }
 
-    public override Strona Odtworz() => new StronaBlokady(_d.Sejf, _d.Zapisz, _d.Dobrze);
-    public void Fokus() => _pole.Fokus();
+    public override Page Recreate() => new LockPage(_d.Vault, _d.Save, _d.OnSuccess);
+    public void FocusField() => _field.FocusField();
 }
 
-/// <summary>Male okno w wygladzie programu. Naraz moze byc tylko jedno.</summary>
-internal class MaleOkno : Form
+/// <summary>A small dialog in the program's style. Only one can be open at a time.</summary>
+internal class SmallDialog : Form
 {
-    private static MaleOkno? _otwarte;
-    protected bool Dobrze;
+    private static SmallDialog? _open;
+    protected bool OnSuccess;
 
-    /// <summary>Blokada uniewaznia zgode, na podstawie ktorej okno otwarto, np. do zmiany hasla.</summary>
-    public static void Zamknij() => _otwarte?.Close();
+    /// <summary>The lock cancels the consent on which the dialog was opened, for example to change the password.</summary>
+    public static void CloseOpen() => _open?.Close();
 
-    protected MaleOkno()
+    protected SmallDialog()
     {
         Text = "WG-Frog";
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = ShowIcon = ShowInTaskbar = false;
-        BackColor = Tafla;
+        BackColor = Surface;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
-        Load += (_, _) => PasekTytulu(this);
+        Load += (_, _) => StyleTitleBar(this);
     }
 
-    protected void Ustaw(Stos tresc)
+    protected void SetContent(StackLayout content)
     {
-        tresc.Dock = DockStyle.Fill;
-        tresc.Padding = new Padding(S(20), S(20), S(20), S(16));
-        Controls.Add(tresc);
+        content.Dock = DockStyle.Fill;
+        content.Padding = new Padding(S(20), S(20), S(20), S(16));
+        Controls.Add(content);
         int w = S(440);
-        int H() => tresc.GetPreferredSize(new Size(w, 0)).Height;
+        int H() => content.GetPreferredSize(new Size(w, 0)).Height;
         ClientSize = new Size(w, H());
-        tresc.Layout += (_, _) => { if (H() is int h && h > ClientSize.Height) ClientSize = new Size(w, h); };   // komunikat o bledzie dochodzi pozniej
+        content.Layout += (_, _) => { if (H() is int h && h > ClientSize.Height) ClientSize = new Size(w, h); };   // the error message comes later
     }
 
-    protected bool Pokaz(Control? nad)
+    protected bool ShowOver(Control? owner)
     {
-        if (_otwarte != null) { _otwarte.Activate(); return false; }
-        _otwarte = this;
+        if (_open != null) { _open.Activate(); return false; }
+        _open = this;
         try
         {
-            if (nad?.FindForm() is { Visible: true } f)
+            if (owner?.FindForm() is { Visible: true } f)
             {
                 StartPosition = FormStartPosition.CenterParent;
                 ShowDialog(f);
@@ -176,84 +176,84 @@ internal class MaleOkno : Form
                 ShowInTaskbar = TopMost = true;
                 ShowDialog();
             }
-            return Dobrze;
+            return OnSuccess;
         }
-        finally { _otwarte = null; }
+        finally { _open = null; }
     }
 }
 
-internal sealed class OknoOdblokowania : MaleOkno
+internal sealed class UnlockDialog : SmallDialog
 {
-    internal OknoOdblokowania(Sejf sejf, Func<bool> zapisz, string poCo, bool tylkoHaslo)
+    internal UnlockDialog(Vault vault, Func<bool> save, string purpose, bool passwordOnly)
     {
-        var pole = new Odblokowanie(sejf, zapisz, () => { Dobrze = true; Close(); }, tylkoHaslo, new Przycisk(T("Anuluj", "Cancel"), Close));
-        Ustaw(new Stos(new Napis(poCo, 18, 2), pole) { Odstep = 10 });
-        Shown += (_, _) => pole.Fokus();
+        var field = new UnlockPanel(vault, save, () => { OnSuccess = true; Close(); }, passwordOnly, new ActionButton(T("Anuluj", "Cancel"), Close));
+        SetContent(new StackLayout(new TextLabel(purpose, 18, 2), field) { Gap = 10 });
+        Shown += (_, _) => field.FocusField();
     }
 
-    public static bool Zapytaj(Control? nad, Sejf sejf, Func<bool> zapisz, string poCo, bool tylkoHaslo)
+    public static bool Prompt(Control? owner, Vault vault, Func<bool> save, string purpose, bool passwordOnly)
     {
-        using var o = new OknoOdblokowania(sejf, zapisz, poCo, tylkoHaslo);
-        return o.Pokaz(nad);
+        using var o = new UnlockDialog(vault, save, purpose, passwordOnly);
+        return o.ShowOver(owner);
     }
 }
 
-/// <summary>Wpisanie nowego hasla albo PIN-u (dwa pola) lub hasla do kopii (jedno).</summary>
-internal sealed class OknoSekretu : MaleOkno
+/// <summary>Entering a new password or PIN (two fields) or a backup password (one).</summary>
+internal sealed class SecretDialog : SmallDialog
 {
-    private readonly Pole _a = new(""), _b = new("");
-    private readonly Napis _blad = new("", 13, 0, Uwaga) { Pomin = true };
-    private readonly bool _dwaRazy;
-    private readonly Func<string, string?> _sprawdz;
-    private string _wynik = "";
+    private readonly TextField _a = new(""), _b = new("");
+    private readonly TextLabel _error = new("", 13, 0, Warn) { Skipped = true };
+    private readonly bool _twice;
+    private readonly Func<string, string?> _validate;
+    private string _result = "";
 
-    /// <param name="sprawdz">Opis bledu albo null.</param>
-    internal OknoSekretu(string tytul, string opis, string pole, bool dwaRazy, string przycisk, Func<string, string?> sprawdz)
+    /// <param name="validate">An error description or null.</param>
+    internal SecretDialog(string title, string description, string field, bool twice, string button, Func<string, string?> validate)
     {
-        (_dwaRazy, _sprawdz) = (dwaRazy, sprawdz);
-        foreach (Pole p in new[] { _a, _b })
+        (_twice, _validate) = (twice, validate);
+        foreach (TextField p in new[] { _a, _b })
         {
-            p.Wnetrze.UseSystemPasswordChar = true;
-            p.Wnetrze.KeyDown += (_, e) =>
+            p.Inner.UseSystemPasswordChar = true;
+            p.Inner.KeyDown += (_, e) =>
             {
                 if (e.KeyCode != Keys.Enter) return;
                 e.SuppressKeyPress = e.Handled = true;
-                if (p == _a && dwaRazy) _b.Wnetrze.Focus(); else Zatwierdz();
+                if (p == _a && twice) _b.Inner.Focus(); else Submit();
             };
         }
-        var pokaz = new PoleWyboru(T("Pokaż wpisywane znaki", "Show typed characters"), false);
-        pokaz.CheckedChanged += (_, _) => _a.Wnetrze.UseSystemPasswordChar = _b.Wnetrze.UseSystemPasswordChar = !pokaz.Checked;
-        static Stos Podpisz(string n, Pole p)
+        var show = new CheckOption(T("Pokaż wpisywane znaki", "Show typed characters"), false);
+        show.CheckedChanged += (_, _) => _a.Inner.UseSystemPasswordChar = _b.Inner.UseSystemPasswordChar = !show.Checked;
+        static StackLayout WithCaption(string n, TextField p)
         {
-            p.Wnetrze.AccessibleName = n;
-            return new Stos(new Napis(n), p) { Odstep = 5 };
+            p.Inner.AccessibleName = n;
+            return new StackLayout(new TextLabel(n), p) { Gap = 5 };
         }
-        Control[] pola = dwaRazy ? [Podpisz(pole, _a), Podpisz(T("Powtórz", "Repeat"), _b)] : [Podpisz(pole, _a)];
-        Ustaw(new Stos([new Napis(tytul, 18, 2), new Napis(opis, 14, 0, Opis), .. pola, pokaz, _blad,
-            new Rzad(new Rozpychacz(), new Przycisk(T("Anuluj", "Cancel"), Close), new Przycisk(przycisk, Zatwierdz, Rodzaj.Glowny))]) { Odstep = 12 });
-        Shown += (_, _) => _a.Wnetrze.Focus();
+        Control[] fields = twice ? [WithCaption(field, _a), WithCaption(T("Powtórz", "Repeat"), _b)] : [WithCaption(field, _a)];
+        SetContent(new StackLayout([new TextLabel(title, 18, 2), new TextLabel(description, 14, 0, Muted), .. fields, show, _error,
+            new RowLayout(new Spacer(), new ActionButton(T("Anuluj", "Cancel"), Close), new ActionButton(button, Submit, ButtonKind.Primary))]) { Gap = 12 });
+        Shown += (_, _) => _a.Inner.Focus();
     }
 
-    private void Zatwierdz()
+    private void Submit()
     {
         Cursor = Cursors.WaitCursor;
-        string? b = _sprawdz(_a.Wartosc) ?? (_dwaRazy && _a.Wartosc != _b.Wartosc ? T("Oba wpisy muszą być takie same.", "Both entries must match.") : null);
+        string? b = _validate(_a.Value) ?? (_twice && _a.Value != _b.Value ? T("Oba wpisy muszą być takie same.", "Both entries must match.") : null);
         Cursor = Cursors.Default;
         if (b == null)
         {
-            (_wynik, Dobrze) = (_a.Wartosc, true);
+            (_result, OnSuccess) = (_a.Value, true);
             Close();
             return;
         }
-        _blad.Ustaw(b);
-        _blad.Pomin = false;
-        Uklad.Przelicz(_blad);
+        _error.SetText(b);
+        _error.Skipped = false;
+        LayoutPanel.Relayout(_error);
     }
 
-    /// <summary>Null = rezygnacja.</summary>
-    public static string? Zapytaj(Control? nad, string tytul, string opis, string pole, bool dwaRazy, string przycisk, Func<string, string?> sprawdz)
+    /// <summary>Null = canceled.</summary>
+    public static string? Prompt(Control? owner, string title, string description, string field, bool twice, string button, Func<string, string?> validate)
     {
-        using var o = new OknoSekretu(tytul, opis, pole, dwaRazy, przycisk, sprawdz);
-        return o.Pokaz(nad) ? o._wynik : null;
+        using var o = new SecretDialog(title, description, field, twice, button, validate);
+        return o.ShowOver(owner) ? o._result : null;
     }
 }

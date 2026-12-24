@@ -2,55 +2,55 @@
 namespace FrogVXLAN.WireGuard;
 
 /// <summary>
-/// Wykrywa serwer, ktory przestal odpowiadac, osobno dla kazdego wezla. Druga strona potwierdza kazde dane najpozniej po 10 s pustym
-/// pakietem, a po 15 s bez niego WireGuard sam uzgadnia klucze od nowa. Dluzsza cisza znaczy, ze nikt nie odpowiada.
-/// Same puste pakiety (keepalive) nie wymagaja odpowiedzi, wiec bez ruchu nie wiadomo nic i niczego nie zglaszamy.
+/// Detects a server that stopped responding, separately for each peer. The other side confirms any data within 10 s at the latest with an empty
+/// packet, and after 15 s without one WireGuard starts a new handshake by itself. A longer silence means that nobody replies.
+/// Empty packets (keepalive) alone need no reply, so without traffic nothing is known and nothing is reported.
 /// </summary>
-public sealed class Czujnosc
+public sealed class PeerLiveness
 {
-    /// <summary>15 s do nowego uzgodnienia, 5 s do jego powtorki, gdy pierwszy pakiet zginal, i chwila na odpowiedz.</summary>
-    internal const long Granica = 22_000;
+    /// <summary>15 s to a new handshake, 5 s to its retry when the first packet was lost, and a moment for the reply.</summary>
+    internal const long SilenceLimit = 22_000;
 
-    /// <summary>Po przebudzeniu komputera siec wraca po kilku sekundach.</summary>
-    internal const long PoPrzebudzeniu = 15_000;
-    private const long Przerwa = 5_000;
+    /// <summary>After the computer wakes up, the network returns within a few seconds.</summary>
+    internal const long WakeGrace = 15_000;
+    private const long MaxTickGap = 5_000;
 
-    /// <summary>Licznik podaje same bajty. Pusty pakiet ma 32, a w jednym odczycie moga byc dwa. Prawdziwe dane bez odpowiedzi i tak po 15 s daja uzgodnienie, 148.</summary>
-    private const long Puste = 64;
+    /// <summary>The counter gives bytes only. An empty packet has 32, and one reading may contain two. Real data without a reply leads to a handshake of 148 after 15 s anyway.</summary>
+    private const long EmptyPackets = 64;
 
-    private sealed class Slad
+    private sealed class PeerTrace
     {
-        public long Wyslane, Odebrane;
-        public long? Czeka, BezDrogi;
-        public bool Milczy;
+        public long Sent, Received;
+        public long? WaitingSince, NoRouteSince;
+        public bool IsSilent;
     }
 
-    private readonly Dictionary<string, Slad> _slady = [];
-    private long _ostatnio, _spokojDo;
+    private readonly Dictionary<string, PeerTrace> _traces = [];
+    private long _lastTick, _graceUntil;
 
-    /// <summary>Wolane co sekunde.</summary>
-    /// <param name="bezDrogi">Windows nie ma jak wyslac pakietu do serwera, np. bez internetu. Licznik wtedy stoi, a odpowiedzi nie bedzie.</param>
-    public void Dodaj(IEnumerable<StanWezla> wezly, long teraz, Func<StanWezla, bool>? bezDrogi = null)
+    /// <summary>Called every second.</summary>
+    /// <param name="noRoute">Windows has no way to send a packet to the server, for example without internet. The counter stands still then, and there will be no reply.</param>
+    public void Add(IEnumerable<PeerStatus> peers, long now, Func<PeerStatus, bool>? noRoute = null)
     {
-        bool obudzony = _ostatnio != 0 && teraz - _ostatnio > Przerwa;
-        _ostatnio = teraz;
-        if (obudzony) _spokojDo = teraz + PoPrzebudzeniu;
-        foreach (StanWezla w in wezly)
+        bool woken = _lastTick != 0 && now - _lastTick > MaxTickGap;
+        _lastTick = now;
+        if (woken) _graceUntil = now + WakeGrace;
+        foreach (PeerStatus w in peers)
         {
-            if (!_slady.TryGetValue(w.Klucz, out Slad? s)) _slady[w.Klucz] = s = new Slad();
-            long wyszlo = w.Wyslane - s.Wyslane, przyszlo = w.Odebrane - s.Odebrane;
-            (s.Wyslane, s.Odebrane) = (w.Wyslane, w.Odebrane);
-            if (przyszlo != 0 || wyszlo < 0) (s.Czeka, s.BezDrogi, s.Milczy) = (null, null, false);   // odpowiedz albo licznik od zera
-            else if (!s.Milczy && teraz < _spokojDo) s.Czeka = s.BezDrogi = null;
-            else if (!s.Milczy)
+            if (!_traces.TryGetValue(w.Key, out PeerTrace? s)) _traces[w.Key] = s = new PeerTrace();
+            long sentNow = w.Sent - s.Sent, receivedNow = w.Received - s.Received;
+            (s.Sent, s.Received) = (w.Sent, w.Received);
+            if (receivedNow != 0 || sentNow < 0) (s.WaitingSince, s.NoRouteSince, s.IsSilent) = (null, null, false);   // a reply or a counter reset
+            else if (!s.IsSilent && now < _graceUntil) s.WaitingSince = s.NoRouteSince = null;
+            else if (!s.IsSilent)
             {
-                if (wyszlo > Puste) s.Czeka ??= teraz;
-                s.BezDrogi = bezDrogi?.Invoke(w) == true ? s.BezDrogi ?? teraz : null;   // chwilowa przerwa bez ruchu niczego nie znaczy
-                if (s.Czeka is { } c && teraz - c >= Granica || s.BezDrogi is { } b && teraz - b >= Granica) (s.Milczy, s.Czeka) = (true, Math.Min(s.Czeka ?? long.MaxValue, s.BezDrogi ?? long.MaxValue));
+                if (sentNow > EmptyPackets) s.WaitingSince ??= now;
+                s.NoRouteSince = noRoute?.Invoke(w) == true ? s.NoRouteSince ?? now : null;   // a short break without traffic means nothing
+                if (s.WaitingSince is { } c && now - c >= SilenceLimit || s.NoRouteSince is { } b && now - b >= SilenceLimit) (s.IsSilent, s.WaitingSince) = (true, Math.Min(s.WaitingSince ?? long.MaxValue, s.NoRouteSince ?? long.MaxValue));
             }
         }
     }
 
-    /// <summary>Od ilu sekund wezel milczy. Null = odpowiada albo nic do niego nie wysylamy.</summary>
-    public long? Milczy(string klucz) => _slady.TryGetValue(klucz, out Slad? s) && s is { Milczy: true, Czeka: { } c } ? (_ostatnio - c) / 1000 : null;
+    /// <summary>For how many seconds the peer has been silent. Null = it replies, or we send nothing to it.</summary>
+    public long? SilentFor(string key) => _traces.TryGetValue(key, out PeerTrace? s) && s is { IsSilent: true, WaitingSince: { } c } ? (_lastTick - c) / 1000 : null;
 }

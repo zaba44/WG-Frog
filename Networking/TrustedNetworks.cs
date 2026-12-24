@@ -6,222 +6,222 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Serialization;
 
-namespace FrogVXLAN.Siec;
+namespace FrogVXLAN.Networking;
 
 /// <summary>
-/// Zapamietana siec, na przyklad firmowa. Poznajemy ja po MAC i adresie bramy naraz: sam MAC bywa ten sam w sieci dla gosci
-/// albo na routerach z VRRP, a sam adres ma co drugi router.
+/// A remembered network, for example at work. It is recognized by the gateway's MAC and address together: the MAC alone may be the same in a guest network
+/// or on routers with VRRP, and every other router has the same address.
 /// </summary>
-public sealed class ZaufanaSiec
+public sealed class TrustedNetwork
 {
     [JsonPropertyName("id")] public Guid Id { get; set; } = Guid.NewGuid();
-    [JsonPropertyName("nazwa")] public string Nazwa { get; set; } = "";
+    [JsonPropertyName("nazwa")] public string Name { get; set; } = "";
     [JsonPropertyName("mac")] public string Mac { get; set; } = "";
-    [JsonPropertyName("brama")] public string Brama { get; set; } = "";
+    [JsonPropertyName("brama")] public string Gateway { get; set; } = "";
     [JsonPropertyName("wifi")] public string Wifi { get; set; } = "";
 
-    /// <summary>Wystarczy nazwa Wi-Fi, niezaleznie od routera.</summary>
-    [JsonPropertyName("poWifi")] public bool PoWifi { get; set; }
+    /// <summary>The Wi-Fi name is enough, regardless of the router.</summary>
+    [JsonPropertyName("poWifi")] public bool ByWifi { get; set; }
 
-    public bool Pasuje(Miejsce m) => Mac.Length > 0 && Mac == m.Mac && Brama == m.Brama || PoWifi && Wifi.Length > 0 && Wifi == m.Wifi;
+    public bool Matches(NetworkPlace m) => Mac.Length > 0 && Mac == m.Mac && Gateway == m.Gateway || ByWifi && Wifi.Length > 0 && Wifi == m.Wifi;
 
-    [JsonIgnore] public string Opis => $"Router {Brama}, MAC {Mac}" + (PoWifi ? T($" albo Wi-Fi „{Wifi}”", $" or Wi-Fi “{Wifi}”") : "");
+    [JsonIgnore] public string Description => $"Router {Gateway}, MAC {Mac}" + (ByWifi ? T($" albo Wi-Fi „{Wifi}”", $" or Wi-Fi “{Wifi}”") : "");
 }
 
-/// <summary>Jedno polaczenie komputera z siecia.</summary>
-/// <param name="Mac">Pusty = router jeszcze nie odpowiedzial, <see cref="BezMac"/> = takie lacze go nie ma.</param>
-public sealed record Miejsce(string Karta, string Brama, string Mac, string Wifi)
+/// <summary>One connection of the computer to a network.</summary>
+/// <param name="Mac">Empty = the router has not replied yet, <see cref="NoMac"/> = this kind of link has none.</param>
+public sealed record NetworkPlace(string Adapter, string Gateway, string Mac, string Wifi)
 {
-    public const string BezMac = "-";
-    public bool DaSieZapamietac => Mac.Length > 1;
+    public const string NoMac = "-";
+    public bool CanRemember => Mac.Length > 1;
 }
 
-/// <summary>Sieci, do ktorych komputer jest podlaczony naprawde. Karty tuneli odpadaja: karta VXLAN ma brame odleglego routera.</summary>
-public static unsafe partial class Otoczenie
+/// <summary>Networks the computer is really connected to. Tunnel adapters are left out: the VXLAN adapter has the gateway of a remote router.</summary>
+public static unsafe partial class NetworkSurroundings
 {
-    /// <param name="wifi">Czytaj tez nazwe Wi-Fi. Nowszy Windows uznaje to za pytanie o polozenie, wiec tylko gdy trzeba.</param>
-    public static List<Miejsce> Czytaj(bool wifi)
+    /// <param name="wifi">Read the Wi-Fi name too. Newer Windows treats this as asking for the location, so only when needed.</param>
+    public static List<NetworkPlace> Read(bool wifi)
     {
-        var lista = new List<Miejsce>();
+        var list = new List<NetworkPlace>();
         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (ni.OperationalStatus != OperationalStatus.Up || !Prawdziwa(ni.NetworkInterfaceType, ni.Name, ni.Description)) continue;
-            IPAddress[] bramy = [.. ni.GetIPProperties().GatewayAddresses.Select(g => g.Address)];
-            if (bramy.Length == 0) continue;
+            if (ni.OperationalStatus != OperationalStatus.Up || !IsPhysical(ni.NetworkInterfaceType, ni.Name, ni.Description)) continue;
+            IPAddress[] gateways = [.. ni.GetIPProperties().GatewayAddresses.Select(g => g.Address)];
+            if (gateways.Length == 0) continue;
             if (ni.NetworkInterfaceType is NetworkInterfaceType.Ppp or NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2)
             {
-                lista.Add(new Miejsce(ni.Name, bramy[0].ToString(), Miejsce.BezMac, ""));
+                list.Add(new NetworkPlace(ni.Name, gateways[0].ToString(), NetworkPlace.NoMac, ""));
                 continue;
             }
-            IPAddress[] v4 = [.. bramy.Where(b => b.AddressFamily == AddressFamily.InterNetwork && !b.Equals(IPAddress.Any))];
-            string nazwa = wifi && ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && Guid.TryParse(ni.Id, out Guid id) ? NazwaWifi(id) : "";
-            foreach (IPAddress b in v4.Length > 0 ? v4 : bramy.Where(b => b.AddressFamily == AddressFamily.InterNetworkV6).Take(1))
-                lista.Add(new Miejsce(ni.Name, new IPAddress(b.GetAddressBytes()).ToString(), Mac(Indeks(ni, b.AddressFamily), b), nazwa));
+            IPAddress[] v4 = [.. gateways.Where(b => b.AddressFamily == AddressFamily.InterNetwork && !b.Equals(IPAddress.Any))];
+            string name = wifi && ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 && Guid.TryParse(ni.Id, out Guid id) ? WifiName(id) : "";
+            foreach (IPAddress b in v4.Length > 0 ? v4 : gateways.Where(b => b.AddressFamily == AddressFamily.InterNetworkV6).Take(1))
+                list.Add(new NetworkPlace(ni.Name, new IPAddress(b.GetAddressBytes()).ToString(), ReadMac(AdapterIndex(ni, b.AddressFamily), b), name));
         }
-        return lista;
+        return list;
     }
 
-    internal static bool Prawdziwa(NetworkInterfaceType typ, string nazwa, string opis) =>
-        typ is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && nazwa != InstalatorKarty.NazwaKarty
-        && !new[] { "WireGuard", "WireSock", "Wintun", "TAP-" }.Any(t => opis.Contains(t, StringComparison.OrdinalIgnoreCase));
+    internal static bool IsPhysical(NetworkInterfaceType type, string name, string description) =>
+        type is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) && name != AdapterInstaller.AdapterName
+        && !new[] { "WireGuard", "WireSock", "Wintun", "TAP-" }.Any(t => description.Contains(t, StringComparison.OrdinalIgnoreCase));
 
-    private static int Indeks(NetworkInterface ni, AddressFamily rodzina)
+    private static int AdapterIndex(NetworkInterface ni, AddressFamily family)
     {
-        try { return rodzina == AddressFamily.InterNetwork ? SystemSieci.IndeksIPv4(ni) : ni.GetIPProperties().GetIPv6Properties()?.Index ?? 0; }
+        try { return family == AddressFamily.InterNetwork ? WindowsNetwork.IPv4Index(ni) : ni.GetIPProperties().GetIPv6Properties()?.Index ?? 0; }
         catch (NetworkInformationException) { return 0; }
     }
 
-    [LibraryImport("iphlpapi.dll")] private static partial int GetIpNetEntry2(byte* wiersz);
-    [LibraryImport("iphlpapi.dll")] private static partial int ResolveIpNetEntry2(byte* wiersz, byte* zrodlo);
+    [LibraryImport("iphlpapi.dll")] private static partial int GetIpNetEntry2(byte* row);
+    [LibraryImport("iphlpapi.dll")] private static partial int ResolveIpNetEntry2(byte* row, byte* source);
 
-    /// <summary>MAC routera na wskazanej karcie: z pamieci Windows, a gdy nie jest swiezy, z pytania do routera. Moze trwac kilka sekund. Pusty tekst = nie odpowiedzial.</summary>
-    private static string Mac(int karta, IPAddress brama)
+    /// <summary>The router's MAC on the given adapter: from the Windows cache or, when that is not fresh, by asking the router. May take a few seconds. Empty = no reply.</summary>
+    private static string ReadMac(int adapter, IPAddress gateway)
     {
         byte* w = stackalloc byte[88];   // MIB_IPNET_ROW2 (netioapi.h)
         new Span<byte>(w, 88).Clear();
-        bool v4 = brama.AddressFamily == AddressFamily.InterNetwork;
-        *(ushort*)w = (ushort)brama.AddressFamily;
-        brama.TryWriteBytes(new Span<byte>(w + (v4 ? 4 : 8), v4 ? 4 : 16), out _);
-        *(int*)(w + 28) = karta;
-        const int osiagalny = 5;   // NL_NEIGHBOR_STATE; pytanie kasuje wpis, wiec nie zadajemy go bez potrzeby
-        if ((GetIpNetEntry2(w) != 0 || *(int*)(w + 76) < osiagalny) && ResolveIpNetEntry2(w, null) != 0) return "";
+        bool v4 = gateway.AddressFamily == AddressFamily.InterNetwork;
+        *(ushort*)w = (ushort)gateway.AddressFamily;
+        gateway.TryWriteBytes(new Span<byte>(w + (v4 ? 4 : 8), v4 ? 4 : 16), out _);
+        *(int*)(w + 28) = adapter;
+        const int reachable = 5;   // NL_NEIGHBOR_STATE; asking clears the entry, so do not ask without need
+        if ((GetIpNetEntry2(w) != 0 || *(int*)(w + 76) < reachable) && ResolveIpNetEntry2(w, null) != 0) return "";
         int n = *(int*)(w + 72);
         return n is < 1 or > 32 || new ReadOnlySpan<byte>(w + 40, n).IndexOfAnyExcept((byte)0) < 0 ? "" : Convert.ToHexString(new ReadOnlySpan<byte>(w + 40, n)).Chunk(2).Select(c => new string(c)).Aggregate((a, b) => a + ":" + b);
     }
 
-    [LibraryImport("wlanapi.dll")] private static partial int WlanOpenHandle(uint wersja, nint _, uint* uzgodniona, nint* uchwyt);
-    [LibraryImport("wlanapi.dll")] private static partial int WlanCloseHandle(nint uchwyt, nint _);
-    [LibraryImport("wlanapi.dll")] private static partial int WlanQueryInterface(nint uchwyt, Guid* karta, int co, nint _, uint* ile, byte** dane, int* typ);
+    [LibraryImport("wlanapi.dll")] private static partial int WlanOpenHandle(uint version, nint _, uint* negotiated, nint* handle);
+    [LibraryImport("wlanapi.dll")] private static partial int WlanCloseHandle(nint handle, nint _);
+    [LibraryImport("wlanapi.dll")] private static partial int WlanQueryInterface(nint handle, Guid* adapter, int opcode, nint _, uint* count, byte** data, int* type);
     [LibraryImport("wlanapi.dll")] private static partial void WlanFreeMemory(void* p);
 
-    /// <summary>Nazwa Wi-Fi to dowolne bajty. Te, ktore nie sa tekstem, zostaja liczbami, zeby dwie rozne nazwy nie wygladaly tak samo.</summary>
-    internal static string Tekst(ReadOnlySpan<byte> nazwa)
+    /// <summary>A Wi-Fi name is arbitrary bytes. Those that are not text stay as numbers, so that two different names never look the same.</summary>
+    internal static string Decode(ReadOnlySpan<byte> name)
     {
-        try { return new UTF8Encoding(false, true).GetString(nazwa); }
-        catch (DecoderFallbackException) { return "0x" + Convert.ToHexString(nazwa); }
+        try { return new UTF8Encoding(false, true).GetString(name); }
+        catch (DecoderFallbackException) { return "0x" + Convert.ToHexString(name); }
     }
 
-    private static string NazwaWifi(Guid karta)
+    private static string WifiName(Guid adapter)
     {
-        const int biezacePolaczenie = 7, dlugoscNazwy = 520;   // w WLAN_CONNECTION_ATTRIBUTES: stan, tryb i nazwa profilu, a potem DOT11_SSID
+        const int currentConnection = 7, nameLength = 520;   // in WLAN_CONNECTION_ATTRIBUTES: state, mode and profile name, then DOT11_SSID
         try
         {
-            uint u, ile;
+            uint u, count;
             nint h;
             if (WlanOpenHandle(2, 0, &u, &h) != 0) return "";
             try
             {
                 byte* d;
-                if (WlanQueryInterface(h, &karta, biezacePolaczenie, 0, &ile, &d, null) != 0) return "";   // takze gdy Windows ma wylaczona lokalizacje
-                try { return ile < dlugoscNazwy + 36 ? "" : Tekst(new ReadOnlySpan<byte>(d + dlugoscNazwy + 4, (int)Math.Min(32, *(uint*)(d + dlugoscNazwy)))); }
+                if (WlanQueryInterface(h, &adapter, currentConnection, 0, &count, &d, null) != 0) return "";   // also when location is turned off in Windows
+                try { return count < nameLength + 36 ? "" : Decode(new ReadOnlySpan<byte>(d + nameLength + 4, (int)Math.Min(32, *(uint*)(d + nameLength)))); }
                 finally { WlanFreeMemory(d); }
             }
             finally { _ = WlanCloseHandle(h, 0); }
         }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return ""; }   // WinPE i Windows Server bez Wi-Fi
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return ""; }   // WinPE and Windows Server without Wi-Fi
     }
 }
 
 /// <summary>
-/// Pilnuje, w jakich sieciach jest komputer. Zmiane oglasza dopiero, gdy dwa odczyty mowia to samo, a na odpowiedz routera
-/// czeka kilkanascie sekund. Do tego czasu obowiazuje poprzedni odczyt, wiec chwilowa przerwa niczego nie przelacza.
+/// Watches which networks the computer is in. A change is announced only when two readings say the same, and a reply from the router
+/// is awaited for a dozen or so seconds. Until then the previous reading holds, so a short break switches nothing.
 /// </summary>
-public sealed class CzujkaSieci
+public sealed class NetworkSensor
 {
-    private const int Szybko = 2000, Spokojnie = 30_000, NaRouter = 15_000;
+    private const int FastInterval = 2000, SteadyInterval = 30_000, RouterTimeout = 15_000;
 
-    internal Func<bool, List<Miejsce>> Czytaj = Otoczenie.Czytaj;
-    private string? _kandydat, _czekanaNa;
-    private long _nastepny, _czekaOd;
-    private int _pracuje, _zmiany;
+    internal Func<bool, List<NetworkPlace>> Read = NetworkSurroundings.Read;
+    private string? _candidate, _awaitedKey;
+    private long _nextRead, _waitingSince;
+    private int _busy, _changes;
 
-    /// <summary>Null = jeszcze nie wiadomo. Pusta lista = brak sieci.</summary>
-    public volatile IReadOnlyList<Miejsce>? Miejsca;
+    /// <summary>Null = not known yet. An empty list = no network.</summary>
+    public volatile IReadOnlyList<NetworkPlace>? Places;
 
-    /// <summary>Rosnie z kazda ogloszona zmiana.</summary>
-    public volatile int Wersja;
+    /// <summary>Grows with every announced change.</summary>
+    public volatile int Version;
 
-    /// <summary>Windows zglosil zmiane sieci. Z dowolnego watku.</summary>
-    public void Zmiana()
+    /// <summary>Windows reported a network change. From any thread.</summary>
+    public void NotifyChange()
     {
-        Interlocked.Increment(ref _zmiany);
-        Interlocked.Exchange(ref _nastepny, 0);
+        Interlocked.Increment(ref _changes);
+        Interlocked.Exchange(ref _nextRead, 0);
     }
 
-    public void Tyknij(bool wifi)
+    public void Tick(bool wifi)
     {
-        if (Environment.TickCount64 < Interlocked.Read(ref _nastepny) || Interlocked.Exchange(ref _pracuje, 1) == 1) return;
-        int zmiany = Volatile.Read(ref _zmiany);
+        if (Environment.TickCount64 < Interlocked.Read(ref _nextRead) || Interlocked.Exchange(ref _busy, 1) == 1) return;
+        int changes = Volatile.Read(ref _changes);
         Task.Run(() =>
         {
-            int za = Szybko;
+            int delay = FastInterval;
             try
             {
-                List<Miejsce> m = Czytaj(wifi);
-                if (zmiany == Volatile.Read(ref _zmiany)) za = Przyjmij(m, Environment.TickCount64);   // inaczej to odczyt sprzed zmiany
+                List<NetworkPlace> m = Read(wifi);
+                if (changes == Volatile.Read(ref _changes)) delay = Accept(m, Environment.TickCount64);   // otherwise this is a reading from before the change
             }
-            catch (Exception e) when (e is NetworkInformationException or System.ComponentModel.Win32Exception) { /* karta wlasnie znikla */ }
+            catch (Exception e) when (e is NetworkInformationException or System.ComponentModel.Win32Exception) { /* the adapter has just disappeared */ }
             finally
             {
-                Interlocked.Exchange(ref _nastepny, Environment.TickCount64 + za);
-                if (zmiany != Volatile.Read(ref _zmiany)) Interlocked.Exchange(ref _nastepny, 0);
-                Interlocked.Exchange(ref _pracuje, 0);
+                Interlocked.Exchange(ref _nextRead, Environment.TickCount64 + delay);
+                if (changes != Volatile.Read(ref _changes)) Interlocked.Exchange(ref _nextRead, 0);
+                Interlocked.Exchange(ref _busy, 0);
             }
         });
     }
 
-    /// <summary>Zwraca, za ile milisekund czytac ponownie.</summary>
-    internal int Przyjmij(List<Miejsce> m, long teraz)
+    /// <summary>Returns in how many milliseconds to read again.</summary>
+    internal int Accept(List<NetworkPlace> m, long now)
     {
-        // Bez MAC nie wiadomo, co to za siec. Sama brama IPv6 tez nic nie mowi, bo IPv4 z DHCP potrafi dojsc chwile pozniej.
-        Miejsce[] niepewne = [.. m.Where(x => x.Mac.Length == 0 || x.Mac != Miejsce.BezMac && x.Brama.Contains(':'))];
-        if (niepewne.Length > 0)
+        // Without a MAC it is unknown which network this is. An IPv6 gateway alone says nothing either, because IPv4 from DHCP may arrive a moment later.
+        NetworkPlace[] uncertain = [.. m.Where(x => x.Mac.Length == 0 || x.Mac != NetworkPlace.NoMac && x.Gateway.Contains(':'))];
+        if (uncertain.Length > 0)
         {
-            string n = string.Join('|', niepewne.Select(x => x.Karta + x.Brama));
-            if (n != _czekanaNa) (_czekanaNa, _czekaOd) = (n, teraz);
-            if (teraz - _czekaOd < NaRouter) return Szybko;
+            string n = string.Join('|', uncertain.Select(x => x.Adapter + x.Gateway));
+            if (n != _awaitedKey) (_awaitedKey, _waitingSince) = (n, now);
+            if (now - _waitingSince < RouterTimeout) return FastInterval;
         }
-        else _czekanaNa = null;
-        string klucz = string.Join('|', m.Select(x => x.ToString()).Order());
-        if (klucz != _kandydat)
+        else _awaitedKey = null;
+        string key = string.Join('|', m.Select(x => x.ToString()).Order());
+        if (key != _candidate)
         {
-            _kandydat = klucz;
-            return Szybko;
+            _candidate = key;
+            return FastInterval;
         }
-        if (Miejsca is not { } bylo || string.Join('|', bylo.Select(x => x.ToString()).Order()) != klucz)
+        if (Places is not { } before || string.Join('|', before.Select(x => x.ToString()).Order()) != key)
         {
-            Miejsca = m;
-            Wersja++;
+            Places = m;
+            Version++;
         }
-        return niepewne.Any(x => x.Mac.Length == 0) ? Szybko * 2 : Spokojnie;
+        return uncertain.Any(x => x.Mac.Length == 0) ? FastInterval * 2 : SteadyInterval;
     }
 
-    /// <summary>Ktora z podanych sieci jest teraz. Pierwsza wartosc: true = jest, false = komputer jest gdzie indziej, null = nie wiadomo albo brak sieci.</summary>
-    public (bool? Zaufana, string Nazwa) Sprawdz(IReadOnlyCollection<ZaufanaSiec> sieci)
+    /// <summary>Which of the given networks is present now. First value: true = present, false = the computer is somewhere else, null = unknown or no network.</summary>
+    public (bool? Trusted, string Name) Check(IReadOnlyCollection<TrustedNetwork> networks)
     {
-        if (Miejsca is not { Count: > 0 } m) return (null, "");
-        if (sieci.FirstOrDefault(s => m.Any(s.Pasuje)) is { } jest) return (true, jest.Nazwa);
-        return (m.All(x => x.Mac.Length == 0) ? null : false, "");   // zaden router nie odpowiada, wiec internetu i tak nie ma
+        if (Places is not { Count: > 0 } m) return (null, "");
+        if (networks.FirstOrDefault(s => m.Any(s.Matches)) is { } exists) return (true, exists.Name);
+        return (m.All(x => x.Mac.Length == 0) ? null : false, "");   // no router replies, so there is no internet anyway
     }
 }
 
-/// <summary>Pamiec jednego tunelu: gdzie byl ostatnio i czy od tamtej pory zdecydowal o nim uzytkownik.</summary>
-public sealed class RegulaSieci
+/// <summary>The memory of one tunnel: where it was last, and whether the user has decided about it since.</summary>
+public sealed class NetworkRule
 {
-    public bool? Zaufana { get; private set; }
+    public bool? Trusted { get; private set; }
 
-    /// <summary>Uzytkownik sam polaczyl albo rozlaczyl. Obowiazuje do wejscia do zaufanej sieci albo wyjscia z niej.</summary>
-    public bool Reczna { get; private set; }
+    /// <summary>The user connected or disconnected it. Holds until a trusted network is entered or left.</summary>
+    public bool IsManual { get; private set; }
 
-    public void Decyzja() => Reczna = true;
-    public void OdNowa() => (Zaufana, Reczna) = (null, false);
+    public void MarkManual() => IsManual = true;
+    public void Reset() => (Trusted, IsManual) = (null, false);
 
-    /// <summary>True = komputer wlasnie wszedl albo wyszedl (albo wiadomo to po raz pierwszy).</summary>
-    public bool Ocen(bool? teraz)
+    /// <summary>True = the computer has just entered or left (or this has become known for the first time).</summary>
+    public bool Update(bool? now)
     {
-        if (teraz is not { } t || t == Zaufana) return false;
-        if (Zaufana != null) Reczna = false;
-        Zaufana = t;
+        if (now is not { } t || t == Trusted) return false;
+        if (Trusted != null) IsManual = false;
+        Trusted = t;
         return true;
     }
 }

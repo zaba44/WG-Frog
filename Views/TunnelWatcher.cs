@@ -1,41 +1,41 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
-using FrogVXLAN.Procesy;
+using FrogVXLAN.Processes;
 
-namespace FrogVXLAN.Okna;
+namespace FrogVXLAN.Views;
 
-internal enum Zdarzenie { Brak, NieUdaloSie, Zerwane, Polaczone, Wrocilo }
+internal enum TunnelEvent { None, Failed, Lost, Connected, Restored }
 
 /// <summary>
-/// Kiedy powiadomic o tunelu. Klopot zglaszamy raz: zerwanie po trzech sekundach, a tunel, ktory jeszcze ani razu nie dzialal, po pol minuty,
-/// bo zaraz po zalogowaniu czesto nie ma internetu. Powrot zglaszamy tylko po zgloszonym klopocie. Wolane co sekunde.
+/// When to notify about a tunnel. A problem is reported once: a loss after three seconds, and a tunnel that has never worked after half a minute,
+/// because right after sign-in there is often no internet. A return is reported only after a reported problem. Called every second.
 /// </summary>
-internal sealed class Straznik
+internal sealed class TunnelWatcher
 {
-    internal const int Zerwany = 3, OdPoczatku = 30;
+    internal const int FailuresToLost = 3, FailuresFromStart = 30;
 
-    private bool _potwierdzony, _zgloszony;
-    private int _zle;
+    private bool _confirmed, _reported;
+    private int _failures;
 
-    /// <param name="patrzy">Uzytkownik ma okno programu przed soba, wiec widzi, ze tunel nie wstal.</param>
-    public Zdarzenie Ocen(Widok w, bool patrzy)
+    /// <param name="watching">The user has the program window in front of them, so they can see that the tunnel did not come up.</param>
+    public TunnelEvent Observe(TunnelView w, bool watching)
     {
         switch (w)
         {
-            case Widok.Polaczony:
-                Zdarzenie z = !_zgloszony ? Zdarzenie.Brak : _potwierdzony ? Zdarzenie.Wrocilo : Zdarzenie.Polaczone;
-                (_potwierdzony, _zgloszony, _zle) = (true, false, 0);
+            case TunnelView.Connected:
+                TunnelEvent z = !_reported ? TunnelEvent.None : _confirmed ? TunnelEvent.Restored : TunnelEvent.Connected;
+                (_confirmed, _reported, _failures) = (true, false, 0);
                 return z;
-            case Widok.Rozlaczony or Widok.Rozlacza:
-                (_potwierdzony, _zgloszony, _zle) = (false, false, 0);
+            case TunnelView.Disconnected or TunnelView.Disconnecting:
+                (_confirmed, _reported, _failures) = (false, false, 0);
                 break;
-            case Widok.Bezczynny or Widok.SamVxlan:
-                _zle = 0;
+            case TunnelView.Idle or TunnelView.VxlanOnly:
+                _failures = 0;
                 break;
-            case Widok.NieOdpowiada or Widok.Zawieszony or Widok.Blad when !_zgloszony:
-                if (++_zle < (_potwierdzony ? Zerwany : OdPoczatku) || !_potwierdzony && patrzy) break;
-                _zgloszony = true;
-                return _potwierdzony ? Zdarzenie.Zerwane : Zdarzenie.NieUdaloSie;
+            case TunnelView.NotResponding or TunnelView.Hung or TunnelView.Error when !_reported:
+                if (++_failures < (_confirmed ? FailuresToLost : FailuresFromStart) || !_confirmed && watching) break;
+                _reported = true;
+                return _confirmed ? TunnelEvent.Lost : TunnelEvent.Failed;
         }
-        return Zdarzenie.Brak;
+        return TunnelEvent.None;
     }
 }
