@@ -1,0 +1,58 @@
+{
+  "ustawienia": {
+    "motyw": 2,
+    "jezyk": 2,
+    "listaSzczegolowa": true,
+    "startSchowany": false,
+    "krzyzykChowa": false,
+    "powiadomZerwanie": false,
+    "powiadomPowrot": false,
+    "wiadomoZeSieChowa": true
+  },
+  "tunele": [
+    {
+      "id": "7f0c1a52-0000-0000-0000-000000000001",
+      "nazwa": "Dom",
+      "wireguard": "2:gIEMroCD5QsTTUDWhXAaWq5hcHk\u002BJptksHeQHtrTbRSQdf5D5z7Fwjsfcvy2lISLwbrNqyk07FEfcQ1DY87N9YdWXJWPL8prFPAXHpfihFrb0Dtbvqk9X3BaMfC18mwpHx5vQ3\u002B16XGDEkMNbo5TsV2EaQwNyTDETTdUICV\u002BjeC5gEy8WjQjYQHIOA6M6PIM3ixXDfxAYCbI6Uk/U4j91yg5sDXHxeAPBpQL1nr9vBeUbCtnnwoXMBuXkH32DHnRDbvJoGEPdpZfhoNSv\u002BatKuwuG1wlrfZg9LmhpMfTV\u002Bia7/iqUPpQGnC\u002BXl\u002BJe94t4w==",
+      "vxlan": {
+        "vtep": "10.249.0.1",
+        "vni": 47,
+        "port": 4790,
+        "mtu": 1300
+      },
+      "tylkoVxlan": false,
+      "most": "LAN",
+      "interfejsWg": "wg7",
+      "laczPrzyStarcie": true,
+      "ulubiony": true,
+      "przedLogowaniem": true,
+      "ostatnieAdresy": [
+        "10.249.0.2"
+      ],
+      "calaSiec": [
+        "10.249.0.0/24"
+      ],
+      "nieWSieciach": [
+        "7f0c1a52-0000-0000-0000-000000000002"
+      ]
+    }
+  ],
+  "zaufaneSieci": [
+    {
+      "id": "7f0c1a52-0000-0000-0000-000000000002",
+      "nazwa": "Biuro",
+      "mac": "00-11-22-33-44-55",
+      "brama": "10.249.1.1",
+      "wifi": "biuro",
+      "poWifi": true
+    }
+  ],
+  "sejf": {
+    "sol": "0kZvMZk1UJLikUxaU/CSmg==",
+    "iteracje": 1000,
+    "podHaslem": "3PQZy7zlxACVObkXBJ9dhgteu9gFES67cExfLVEOyrIFN7dZ7egiplKTO4yekBOiT8deCfwrtP1lewcg",
+    "zasady": "2ptNEICjO5EpewJTHFysSXw7tZu4NDpM0cVx1Ry3sAlax9VWk78QE4wv1ajvxu1402VMalHiCwrLC/RqUgnBgsBk9wIBvumV1plDn5FWYIK2AJ9Sy8t3zpsdveL2KPlV2JQ2o7VJb69HHjgbchUoYvPyhIKxqFxODZjFR6IjWCSU3EzDwHZkp5gdHkoFbkg31q9vJZhcz/dqxBBtL4gAn77rfQBHJyFf0/1gklJhPzqd8b5KHvu0pakEx8j9/J+B/srja6GVKTkZR4Sys6dsS5Wj1AdG00/+wH2GTBCoK04TpUSzVQ30T6kC2QEM5bAS4pj/6c/fsJn12Pi4K34syA8TZFiD9b/nv4+2IUnxxL94Fw1e1IZTxWzMY2VSH6G0s9IFJIn8CtwrbavTvJQW8PnNbHYXoNLpGfHgldW4uHco5WvcNggQEfrrgUUUEOnAlYPZRZYclKBLL0s/s/EHxBvx/pN5pyTGYKZkTMvuaG9XzHk1AXvYwFbE4WFoDYVMeaaKHw==",
+    "PinDziala": true,
+    "ZostaloProb": 5
+  }
+}

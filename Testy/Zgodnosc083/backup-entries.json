@@ -1,0 +1,33 @@
+[
+  {
+    "nazwa": "tekst 66",
+    "tekst": "tekst 67",
+    "vxlan": {
+      "vtep": "tekst 69",
+      "vni": 70,
+      "port": 71,
+      "mtu": 72
+    },
+    "tylkoVxlan": true,
+    "most": "tekst 74",
+    "interfejsWg": "tekst 75",
+    "laczPrzyStarcie": true,
+    "ulubiony": true,
+    "ostatnieAdresy": [
+      "tekst 79"
+    ],
+    "calaSiec": [
+      "tekst 81"
+    ],
+    "zaufaneSieci": [
+      {
+        "id": "00000054-0001-0002-0304-05060708090a",
+        "nazwa": "tekst 85",
+        "mac": "tekst 86",
+        "brama": "tekst 87",
+        "wifi": "tekst 88",
+        "poWifi": true
+      }
+    ]
+  }
+]

@@ -11,49 +11,49 @@ namespace FrogVXLAN.Procesy;
 /// <summary>Polecenie dla procesu tunelu. Idzie potokiem, nie wierszem polecen, bo zawiera klucz prywatny.</summary>
 public sealed class Zlecenie
 {
-    public string Nazwa { get; set; } = "";
-    public Guid Id { get; set; }
-    public string WireGuard { get; set; } = "";
-    public List<string> Trasy { get; set; } = [];
-    public bool AdresyJakoHost { get; set; }
-    public bool Dns { get; set; }
-    public bool Angielski { get; set; }
-    public Konfiguracja? Vxlan { get; set; }
+    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
+    [JsonPropertyName("Id")] public Guid Id { get; set; }
+    [JsonPropertyName("WireGuard")] public string WireGuard { get; set; } = "";
+    [JsonPropertyName("Trasy")] public List<string> Trasy { get; set; } = [];
+    [JsonPropertyName("AdresyJakoHost")] public bool AdresyJakoHost { get; set; }
+    [JsonPropertyName("Dns")] public bool Dns { get; set; }
+    [JsonPropertyName("Angielski")] public bool Angielski { get; set; }
+    [JsonPropertyName("Vxlan")] public Konfiguracja? Vxlan { get; set; }
 }
 
 public sealed class Meldunek
 {
-    public string? Dziennik { get; set; }
-    public string? Blad { get; set; }
+    [JsonPropertyName("Dziennik")] public string? Dziennik { get; set; }
+    [JsonPropertyName("Blad")] public string? Blad { get; set; }
 
     /// <summary>Stanu nie dalo sie odczytac. To nie jest znak zycia tunelu.</summary>
-    public string? BladStanu { get; set; }
-    public StanTunelu? Stan { get; set; }
+    [JsonPropertyName("BladStanu")] public string? BladStanu { get; set; }
+    [JsonPropertyName("Stan")] public StanTunelu? Stan { get; set; }
 }
 
 public sealed class StanTunelu
 {
-    public string KluczPubliczny { get; set; } = "";
-    public int Mtu { get; set; }
-    public long Wyslane { get; set; }
-    public long Odebrane { get; set; }
+    [JsonPropertyName("KluczPubliczny")] public string KluczPubliczny { get; set; } = "";
+    [JsonPropertyName("Mtu")] public int Mtu { get; set; }
+    [JsonPropertyName("Wyslane")] public long Wyslane { get; set; }
+    [JsonPropertyName("Odebrane")] public long Odebrane { get; set; }
 
     /// <summary>Sekundy od ostatniego uzgodnienia, null = jeszcze nie bylo.</summary>
-    public long? Uzgodnienie { get; set; }
+    [JsonPropertyName("Uzgodnienie")] public long? Uzgodnienie { get; set; }
 
     /// <summary>Serwer, ktory nie odpowiada na wysylane dane, i od ilu sekund. Puste = zaden.</summary>
-    public string Milczy { get; set; } = "";
-    public long Cisza { get; set; }
+    [JsonPropertyName("Milczy")] public string Milczy { get; set; } = "";
+    [JsonPropertyName("Cisza")] public long Cisza { get; set; }
 
     /// <summary>Pozostale serwery tego tunelu odpowiadaja.</summary>
-    public bool InneOdpowiadaja { get; set; }
+    [JsonPropertyName("InneOdpowiadaja")] public bool InneOdpowiadaja { get; set; }
 
 
-    public string? Vxlan { get; set; }
-    public int VxlanMtu { get; set; }
-    public bool VxlanDziala { get; set; }
-    public string VxlanAdres { get; set; } = "";
-    public string VxlanLiczniki { get; set; } = "";
+    [JsonPropertyName("Vxlan")] public string? Vxlan { get; set; }
+    [JsonPropertyName("VxlanMtu")] public int VxlanMtu { get; set; }
+    [JsonPropertyName("VxlanDziala")] public bool VxlanDziala { get; set; }
+    [JsonPropertyName("VxlanAdres")] public string VxlanAdres { get; set; } = "";
+    [JsonPropertyName("VxlanLiczniki")] public string VxlanLiczniki { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

@@ -10,16 +10,16 @@ namespace FrogVXLAN.Usluga;
 /// <summary>Tunel oddany usludze: wszystko, czego potrzebuje, zeby polaczyc go bez uzytkownika.</summary>
 public sealed class WpisUslugi
 {
-    public Guid Id { get; set; }
-    public string Nazwa { get; set; } = "";
-    public string Tekst { get; set; } = "";
-    public Konfiguracja? Vxlan { get; set; }
-    public bool TylkoVxlan { get; set; } = true;
-    public List<string> OstatnieAdresy { get; set; } = [];
-    public List<string> CalaSiec { get; set; } = [];
+    [JsonPropertyName("Id")] public Guid Id { get; set; }
+    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
+    [JsonPropertyName("Tekst")] public string Tekst { get; set; } = "";
+    [JsonPropertyName("Vxlan")] public Konfiguracja? Vxlan { get; set; }
+    [JsonPropertyName("TylkoVxlan")] public bool TylkoVxlan { get; set; } = true;
+    [JsonPropertyName("OstatnieAdresy")] public List<string> OstatnieAdresy { get; set; } = [];
+    [JsonPropertyName("CalaSiec")] public List<string> CalaSiec { get; set; } = [];
 
     /// <summary>W nich tunel ma byc rozlaczony.</summary>
-    public List<ZaufanaSiec> Sieci { get; set; } = [];
+    [JsonPropertyName("Sieci")] public List<ZaufanaSiec> Sieci { get; set; } = [];
 
     public static WpisUslugi Z(Profil p, List<ZaufanaSiec> sieci) => new() { Sieci = sieci, Id = p.Id, Nazwa = p.Nazwa, Tekst = p.Tekst, Vxlan = p.Vxlan, TylkoVxlan = p.TylkoVxlan, OstatnieAdresy = p.OstatnieAdresy, CalaSiec = p.CalaSiec };
 
@@ -33,48 +33,48 @@ public sealed class WpisUslugi
 /// <summary>Plik uslugi. Reczne rozlaczenie ma przetrwac aktualizacje i awarie uslugi, ale nie nowy start Windows.</summary>
 public sealed class ZapisUslugi
 {
-    public List<WpisUslugi> Tunele { get; set; } = [];
-    public List<Guid> Wstrzymane { get; set; } = [];
-    public DateTime StartWindows { get; set; }
-    public bool Angielski { get; set; }
+    [JsonPropertyName("Tunele")] public List<WpisUslugi> Tunele { get; set; } = [];
+    [JsonPropertyName("Wstrzymane")] public List<Guid> Wstrzymane { get; set; } = [];
+    [JsonPropertyName("StartWindows")] public DateTime StartWindows { get; set; }
+    [JsonPropertyName("Angielski")] public bool Angielski { get; set; }
 }
 
 public sealed class Rozkaz
 {
     public const string Stan = "stan", Ustaw = "ustaw", Usun = "usun", Polacz = "polacz", Rozlacz = "rozlacz";
 
-    public string Co { get; set; } = "";
-    public Guid Id { get; set; }
-    public WpisUslugi? Wpis { get; set; }
-    public Zlecenie? Zlecenie { get; set; }
-    public bool Sila { get; set; }
+    [JsonPropertyName("Co")] public string Co { get; set; } = "";
+    [JsonPropertyName("Id")] public Guid Id { get; set; }
+    [JsonPropertyName("Wpis")] public WpisUslugi? Wpis { get; set; }
+    [JsonPropertyName("Zlecenie")] public Zlecenie? Zlecenie { get; set; }
+    [JsonPropertyName("Sila")] public bool Sila { get; set; }
 
     /// <summary>Jezyk okna. Null = okno sprzed 0.8.</summary>
-    public bool? Angielski { get; set; }
+    [JsonPropertyName("Angielski")] public bool? Angielski { get; set; }
 
     /// <summary>Numer ostatniej linii dziennika, ktora okno juz ma.</summary>
-    public long PoLinii { get; set; }
+    [JsonPropertyName("PoLinii")] public long PoLinii { get; set; }
 }
 
 public sealed class Odpowiedz
 {
-    public string? Blad { get; set; }
-    public List<StanWUsludze> Tunele { get; set; } = [];
-    public List<string> Dziennik { get; set; } = [];
-    public long NumerLinii { get; set; }
+    [JsonPropertyName("Blad")] public string? Blad { get; set; }
+    [JsonPropertyName("Tunele")] public List<StanWUsludze> Tunele { get; set; } = [];
+    [JsonPropertyName("Dziennik")] public List<string> Dziennik { get; set; } = [];
+    [JsonPropertyName("NumerLinii")] public long NumerLinii { get; set; }
 }
 
 public sealed class StanWUsludze
 {
-    public Guid Id { get; set; }
-    public string Nazwa { get; set; } = "";
-    public string Skrot { get; set; } = "";
-    public Faza Faza { get; set; }
-    public bool Ponownie { get; set; }
-    public string Blad { get; set; } = "";
-    public DateTime? OdUtc { get; set; }
-    public StanTunelu? Stan { get; set; }
-    public List<string> Trasy { get; set; } = [];
+    [JsonPropertyName("Id")] public Guid Id { get; set; }
+    [JsonPropertyName("Nazwa")] public string Nazwa { get; set; } = "";
+    [JsonPropertyName("Skrot")] public string Skrot { get; set; } = "";
+    [JsonPropertyName("Faza")] public Faza Faza { get; set; }
+    [JsonPropertyName("Ponownie")] public bool Ponownie { get; set; }
+    [JsonPropertyName("Blad")] public string Blad { get; set; } = "";
+    [JsonPropertyName("OdUtc")] public DateTime? OdUtc { get; set; }
+    [JsonPropertyName("Stan")] public StanTunelu? Stan { get; set; }
+    [JsonPropertyName("Trasy")] public List<string> Trasy { get; set; } = [];
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

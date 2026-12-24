@@ -1,0 +1,1 @@
+{"Id":"000000c3-0001-0002-0304-05060708090a","Nazwa":"tekst 196","Tekst":"tekst 197","Vxlan":{"vtep":"tekst 199","vni":200,"port":201,"mtu":202},"TylkoVxlan":true,"OstatnieAdresy":["tekst 205"],"CalaSiec":["tekst 207"],"Sieci":[{"id":"000000d2-0001-0002-0304-05060708090a","nazwa":"tekst 211","mac":"tekst 212","brama":"tekst 213","wifi":"tekst 214","poWifi":true}]}

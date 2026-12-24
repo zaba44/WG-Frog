@@ -17,14 +17,14 @@ public enum WynikPinu { Dobry, Zly, Wyczerpany, BezZapisu }
 /// <summary>Zasady, PIN i licznik prob. W pliku leza zaszyfrowane kluczem sejfu, wiec ich podmiana w notatniku nic nie daje.</summary>
 public sealed class Zasady
 {
-    public bool[] Chronione { get; set; } = new bool[5];
-    public int BlokujPoMinutach { get; set; } = 5;
-    public bool BlokujPoSchowaniu { get; set; } = true;
-    public bool BlokujZWindows { get; set; } = true;
-    public Dictionary<Guid, Wyjatek> Wyjatki { get; set; } = [];
-    public byte[] PinSol { get; set; } = [];
-    public byte[] PinSkrot { get; set; } = [];
-    public int ZleProby { get; set; }
+    [JsonPropertyName("Chronione")] public bool[] Chronione { get; set; } = new bool[5];
+    [JsonPropertyName("BlokujPoMinutach")] public int BlokujPoMinutach { get; set; } = 5;
+    [JsonPropertyName("BlokujPoSchowaniu")] public bool BlokujPoSchowaniu { get; set; } = true;
+    [JsonPropertyName("BlokujZWindows")] public bool BlokujZWindows { get; set; } = true;
+    [JsonPropertyName("Wyjatki")] public Dictionary<Guid, Wyjatek> Wyjatki { get; set; } = [];
+    [JsonPropertyName("PinSol")] public byte[] PinSol { get; set; } = [];
+    [JsonPropertyName("PinSkrot")] public byte[] PinSkrot { get; set; } = [];
+    [JsonPropertyName("ZleProby")] public int ZleProby { get; set; }
 
     [JsonIgnore] public bool MaPin => PinSkrot.Length > 0;
     public bool Chroni(Czynnosc c) => Chronione[(int)c];
@@ -164,8 +164,8 @@ public sealed class Sejf
     // PIN nie jest kluczem, tylko szybkim odblokowaniem programu, ktory klucz juz ma.
 
     public const int NajwiecejProb = 5;
-    public bool PinDziala => Otwarty && Zasady.MaPin && Zasady.ZleProby < NajwiecejProb;
-    public int ZostaloProb => Math.Max(0, NajwiecejProb - Zasady.ZleProby);
+    [JsonPropertyName("PinDziala")] public bool PinDziala => Otwarty && Zasady.MaPin && Zasady.ZleProby < NajwiecejProb;
+    [JsonPropertyName("ZostaloProb")] public int ZostaloProb => Math.Max(0, NajwiecejProb - Zasady.ZleProby);
 
     public static string? SprawdzNowyPin(string pin) => pin.Length is < 4 or > 8 || !pin.All(char.IsAsciiDigit) ? T("PIN musi mieć od 4 do 8 cyfr.", "The PIN must have 4 to 8 digits.") : null;
     public static string? SprawdzNoweHaslo(string haslo) => haslo.Length < 8 ? T("Hasło musi mieć co najmniej 8 znaków.", "The password must have at least 8 characters.") : null;

@@ -1,0 +1,18 @@
+{
+  "Chronione": [
+    true,
+    false,
+    true,
+    false,
+    true
+  ],
+  "BlokujPoMinutach": 49,
+  "BlokujPoSchowaniu": true,
+  "BlokujZWindows": true,
+  "Wyjatki": {
+    "00000035-0001-0002-0304-05060708090a": 2
+  },
+  "PinSol": "NwID",
+  "PinSkrot": "OAID",
+  "ZleProby": 57
+}

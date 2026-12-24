@@ -1,0 +1,59 @@
+{
+  "ustawienia": {
+    "motyw": 2,
+    "jezyk": 2,
+    "listaSzczegolowa": true,
+    "startSchowany": true,
+    "krzyzykChowa": true,
+    "powiadomZerwanie": true,
+    "powiadomPowrot": true,
+    "wiadomoZeSieChowa": true
+  },
+  "tunele": [
+    {
+      "id": "0000000d-0001-0002-0304-05060708090a",
+      "nazwa": "tekst 14",
+      "wireguard": "tekst 15",
+      "vxlan": {
+        "vtep": "tekst 17",
+        "vni": 18,
+        "port": 19,
+        "mtu": 20
+      },
+      "tylkoVxlan": true,
+      "most": "tekst 22",
+      "interfejsWg": "tekst 23",
+      "laczPrzyStarcie": true,
+      "ulubiony": true,
+      "przedLogowaniem": true,
+      "ostatnieAdresy": [
+        "tekst 28"
+      ],
+      "calaSiec": [
+        "tekst 30"
+      ],
+      "nieWSieciach": [
+        "00000020-0001-0002-0304-05060708090a"
+      ]
+    }
+  ],
+  "zaufaneSieci": [
+    {
+      "id": "00000023-0001-0002-0304-05060708090a",
+      "nazwa": "tekst 36",
+      "mac": "tekst 37",
+      "brama": "tekst 38",
+      "wifi": "tekst 39",
+      "poWifi": true
+    }
+  ],
+  "sejf": {
+    "sol": "KgID",
+    "iteracje": 43,
+    "podHaslem": "LAID",
+    "podKontem": "LQID",
+    "zasady": "LgID",
+    "PinDziala": false,
+    "ZostaloProb": 5
+  }
+}
