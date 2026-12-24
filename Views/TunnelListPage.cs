@@ -427,7 +427,7 @@ internal sealed class TunnelRow : Control, ISkippable
         if (_toggle.Checked != Tunnel.IsActive) _toggle.Checked = Tunnel.IsActive;
         if (key == _drawnKey) return;
         _drawnKey = key;
-        Text = AccessibleName = $"{Tunnel.Profile.Name}, {s.Text}{(Tunnel.Profile.IsFavorite ? ", ulubiony" : "")}";   // Text is also seen by readers that ask for the window title
+        Text = AccessibleName = $"{Tunnel.Profile.Name}, {s.Text}{(Tunnel.Profile.IsFavorite ? T(", ulubiony", ", favourite") : "")}";   // Text is also seen by readers that ask for the window title
         Invalidate();
     }
 

@@ -7,7 +7,7 @@ using Xunit;
 namespace FrogVXLAN.Tests;
 
 /// <summary>
-/// The tests check the Polish texts. With WGFROG_LANGUAGE=en the page tests (Name~drawn) can be run in English, and then every Polish text
+/// The tests check the Polish texts. With WGFROG_LANGUAGE=en the page tests (FullyQualifiedName~drawn) can be run in English, and then every Polish text
 /// left in the English window is an error.
 /// </summary>
 public class LanguageTests
