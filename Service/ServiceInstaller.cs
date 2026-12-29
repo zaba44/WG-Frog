@@ -58,12 +58,14 @@ public static class ServiceInstaller
     {
         if (IsRunningFromServiceCopy) throw new InvalidOperationException(T("Uruchom program ze swojego folderu, nie z Program Files.", "Run the program from its own folder, not from Program Files."));
         if (IsLite) throw new InvalidOperationException(T("Usługa działa tylko w wersji samodzielnej, tej do pobrania.", "The service works only in the standalone version, the one available for download."));
-        bool existed = IsInstalled;
+        bool existed = IsInstalled, hadProgram = File.Exists(FilePath);
         string newFolder = Path.Combine(Folder, "nowe"), oldFolder = OldFolder;
+        // A folder moved here from elsewhere keeps its old permissions, and the service would run from files that any program can replace.
+        WindowsStartup.SecureFolder(Folder);
+        if (FindLink(Folder) is { } link) throw new InvalidOperationException(T($"{link} to dowiązanie do innego folderu, a usługa nie może z niego korzystać. Usuń je i spróbuj ponownie.", $"{link} is a link to another folder, and the service cannot use it. Remove it and try again."));
+        foreach (string driver in DriverFiles.FolderNames) InheritAccess(Path.Combine(Folder, driver));
         try
         {
-            // A folder moved here from elsewhere keeps its old permissions, and the service would run from files that any program can replace.
-            WindowsStartup.SecureFolder(Folder);
             CopyFiles(newFolder);   // first a complete set of files alongside, so that a lack of space does not stop a running service
             if (existed) Stop();
             Restore(oldFolder);   // a previous update interrupted halfway, for example by a power cut
@@ -80,7 +82,7 @@ public static class ServiceInstaller
                 {
                     Unregister();
                     Restore(oldFolder);   // someone may have unpacked the program itself here
-                    RemoveFiles(Folder);
+                    RemoveFiles(Folder, hadProgram);
                 }
                 else
                 {
@@ -122,9 +124,10 @@ public static class ServiceInstaller
         string folder = Path.GetDirectoryName(oldFolder)!, added = Path.Combine(oldFolder, AddedMarker);
         foreach (string p in File.Exists(added) ? File.ReadAllLines(added).Where(p => p.Length > 0) : [])   // missing after version 0.8.1 and older
         {
-            string file = Path.Combine(folder, p);
+            string file = Path.GetFullPath(Path.Combine(folder, p));
+            if (!file.StartsWith(Path.GetFullPath(folder) + '\\', StringComparison.OrdinalIgnoreCase)) continue;   // not a list of ours
             if (File.Exists(file)) File.Delete(file);
-            for (string f = Path.GetDirectoryName(file)!; f != folder && Directory.Exists(f) && !Directory.EnumerateFileSystemEntries(f).Any(); f = Path.GetDirectoryName(f)!) Directory.Delete(f);
+            for (string f = Path.GetDirectoryName(file)!; f.Length > folder.Length && Directory.Exists(f) && !Directory.EnumerateFileSystemEntries(f).Any(); f = Path.GetDirectoryName(f)!) Directory.Delete(f);
         }
         foreach (string p in Directory.GetFiles(oldFolder, "*", SearchOption.AllDirectories).Where(p => p != added)) MoveFiles(p, Path.Combine(folder, Path.GetRelativePath(oldFolder, p)));
         Directory.Delete(oldFolder, true);
@@ -229,16 +232,18 @@ public static class ServiceInstaller
     /// <summary>
     /// Deletes only what the service put here. Up to version 0.9.0 the whole folder went, and people do unpack the program into Program Files\WG-Frog,
     /// so their tunnels would go with it. With tunnels here the exe and the driver stay too, because they belong to that program.
+    /// They also stay after a failed first installation, if they were here before it.
     /// </summary>
-    internal static void RemoveFiles(string folder)
+    internal static void RemoveFiles(string folder, bool keepProgram = false)
     {
-        bool hasTunnels = TunnelStore.ExistsIn(folder);
-        if (hasTunnels) Retry(() => Restore(Path.Combine(folder, "stare")));
-        foreach (string own in OwnFolders) Delete(own);
-        if (!hasTunnels)
+        keepProgram |= TunnelStore.ExistsIn(folder);
+        bool hasLink = FindLink(folder) != null;   // nothing below a link is ours; the link itself in one of our folders can go
+        if (keepProgram && !hasLink) Retry(() => Restore(Path.Combine(folder, "stare")));
+        foreach (string own in OwnFolders.Where(p => !(keepProgram && hasLink && p == "stare"))) Delete(own);
+        if (!keepProgram)
         {
             Delete(Path.GetFileName(FilePath));
-            foreach (string driver in DriverFiles.FolderNames)
+            if (!hasLink) foreach (string driver in DriverFiles.FolderNames)
             {
                 Delete(Path.Combine(driver, "wireguard"));
                 DeleteEmpty(Path.Combine(folder, driver));
@@ -262,6 +267,25 @@ public static class ServiceInstaller
                 catch (Exception e) when (i < 20 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
             }
         }
+    }
+
+    /// <summary>A folder used by the service that leads elsewhere. Through it we would change or delete someone else's files with administrator rights.</summary>
+    internal static string? FindLink(string folder)
+    {
+        return OwnFolders.Concat(DriverFiles.FolderNames).Select(p => Find(new DirectoryInfo(Path.Combine(folder, p)))).FirstOrDefault(p => p != null);
+
+        static string? Find(DirectoryInfo d) => d.LinkTarget != null ? d.FullName : !d.Exists ? null : d.EnumerateDirectories().Select(Find).FirstOrDefault(p => p != null);
+    }
+
+    /// <summary>Drops the folder's own permissions, which survive a move from another place, so that only the inherited ones apply.</summary>
+    internal static void InheritAccess(string folder)
+    {
+        var d = new DirectoryInfo(folder);
+        if (!d.Exists) return;
+        var u = new DirectorySecurity();
+        u.SetAccessRuleProtection(false, false);
+        d.SetAccessControl(u);
+        foreach (DirectoryInfo inner in d.EnumerateDirectories()) InheritAccess(inner.FullName);
     }
 
     /// <summary>Folders that only the service creates in its folder: its tunnels, unpacked libraries and an update in progress.</summary>

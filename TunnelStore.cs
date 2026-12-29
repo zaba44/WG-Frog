@@ -158,6 +158,9 @@ public sealed class TunnelStore
     /// <summary>Whether someone's tunnels are in this folder, also only as a backup or a damaged file.</summary>
     internal static bool ExistsIn(string folder) => Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(p => IsTunnelFile(Path.GetFileName(p)));
 
+    /// <summary>The file names with the tunnels in use, in the order of loading. The other tunnel files are backups.</summary>
+    internal static string[] CurrentNames => [Path.GetFileName(VaultPath), Path.GetFileName(NewPath), Path.GetFileName(LegacyPath)];
+
     internal static bool IsTunnelFile(string name) =>
         (name.StartsWith("WG-Frog-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("FrogVXLAN-", StringComparison.OrdinalIgnoreCase))
         && name.Contains(".json", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);

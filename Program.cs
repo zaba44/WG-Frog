@@ -72,7 +72,7 @@ internal static partial class Program
     private static void LeaveServiceFolder()
     {
         string here = ServiceInstaller.Folder, target = ProgramRelocation.Target;
-        bool tunnelsHere = TunnelStore.ExistsIn(here), tunnelsThere = TunnelStore.ExistsIn(target);
+        bool tunnelsHere = TunnelStore.ExistsIn(here), tunnelsThere = ProgramRelocation.HasTunnels(target), older = ProgramRelocation.IsOlder(target, here);
         if (!tunnelsHere && !tunnelsThere && ServiceInstaller.IsInstalled)
         {
             QuestionDialog.ShowWarning(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
@@ -86,8 +86,10 @@ internal static partial class Program
         }
         string shortcut = T(" Na pulpicie pojawi się skrót.", " A shortcut will appear on the desktop.");
         bool agreed = tunnelsThere
-            ? QuestionDialog.Confirm(null, reserved + T($"Masz już WG-Frog z tunelami w {target}. Otworzyć go?", $"You already have WG-Frog with tunnels in {target}. Open it?") +
-                (tunnelsHere ? T("\n\nTunele z tego folderu zostaną tu bez zmian i nie dołączą do tamtych.", "\n\nThe tunnels in this folder will stay here unchanged and will not be added to those.") : ""), T("Otwórz", "Open"))
+            ? QuestionDialog.Confirm(null, reserved + (older
+                    ? T($"Masz już tunele WG-Frog w {target}. Wgrać tam tę wersję programu i otworzyć?", $"You already have WG-Frog tunnels in {target}. Put this version of the program there and open it?")
+                    : T($"Masz już WG-Frog z tunelami w {target}. Otworzyć go?", $"You already have WG-Frog with tunnels in {target}. Open it?")) +
+                (tunnelsHere ? T("\n\nTunele z tego folderu zostaną tu bez zmian i nie dołączą do tamtych.", "\n\nThe tunnels in this folder will stay here unchanged and will not be added to those.") : ""), older ? T("Wgraj i otwórz", "Update and open") : T("Otwórz", "Open"))
             : QuestionDialog.Confirm(null, reserved + (tunnelsHere
                 ? T($"Skopiować go razem z tunelami do {target} i otworzyć stamtąd?{shortcut} Tutaj nic nie zostanie usunięte.", $"Copy it together with your tunnels to {target} and open it from there?{shortcut} Nothing here will be deleted.")
                 : T($"Skopiować go do {target} i otworzyć stamtąd?{shortcut}", $"Copy it to {target} and open it from there?{shortcut}")), T("Skopiuj i otwórz", "Copy and open"));
@@ -97,12 +99,12 @@ internal static partial class Program
             using (var single = new Mutex(false, @"Global\FrogVXLAN"))
             {
                 bool isFree = TryAcquire(single, 0);
-                if (!isFree && !tunnelsThere)
+                if (!isFree && (older || !tunnelsThere))
                 {
                     QuestionDialog.ShowWarning(null, T("WG-Frog już działa. Zakończ go (prawy przycisk na ikonie przy zegarze, „Zakończ”) i uruchom ten plik ponownie.", "WG-Frog is already running. Quit it (right-click the tray icon, “Quit”) and run this file again."));
                     return;
                 }
-                if (isFree) ProgramRelocation.Copy(here, target);   // a running one only comes to the front
+                if (older || !tunnelsThere) ProgramRelocation.Copy(here, target);
             }
             ProgramRelocation.CreateShortcut(target);
             ProgramRelocation.Open(target);

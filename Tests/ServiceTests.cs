@@ -380,6 +380,73 @@ public sealed class ServiceTests : IDisposable
         Assert.Equal(before, ReadAll(f));
     }
 
+    [Fact]
+    public void Failed_first_installation_keeps_a_program_without_tunnels()
+    {
+        string f = Path.Combine(_folder, "usluga");
+        WriteAll(f, "WG-Frog.exe", @"driver\wireguard\amd64\wireguard.dll", "biuro.wgfrog");
+        string[] before = ReadAll(f);
+        WriteAll(f, @"nowe\WG-Frog.exe", @"dane\tunele.dat");
+        ServiceInstaller.RemoveFiles(f, true);
+        Assert.Equal(before, ReadAll(f));
+    }
+
+    private static void Link(string link, string target)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { CreateNoWindow = true })!;
+        p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("driver", false)]
+    [InlineData("driver", true)]
+    [InlineData(@"driver\wireguard", false)]
+    [InlineData("dane", false)]
+    [InlineData(@"biblioteki\x", true)]
+    public void Removing_the_service_does_not_follow_links(string link, bool withTunnels)
+    {
+        string f = Path.Combine(_folder, "usluga"), foreign = Path.Combine(_folder, "obcy");
+        WriteAll(foreign, @"wireguard\amd64\wireguard.dll", @"amd64\wireguard.dll", "a.txt");
+        string[] before = ReadAll(foreign);
+        WriteAll(f, ["WG-Frog.exe", @"stare\driver\a.txt", .. withTunnels ? new[] { "WG-Frog-tunele.json" } : []]);
+        File.WriteAllText(Path.Combine(f, "stare", "dodane.lista"), @"driver\a.txt");
+        Assert.Null(ServiceInstaller.FindLink(f));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(f, link))!);
+        Link(Path.Combine(f, link), foreign);
+        Assert.Equal(Path.Combine(f, link), ServiceInstaller.FindLink(f));
+        ServiceInstaller.RemoveFiles(f);
+        Assert.Equal(before, ReadAll(foreign));
+        Assert.Equal(withTunnels, File.Exists(Path.Combine(f, "WG-Frog.exe")));
+        if (Directory.Exists(Path.Combine(f, link))) Directory.Delete(Path.Combine(f, link));
+    }
+
+    [Fact]
+    public void Rollback_stays_in_its_folder()
+    {
+        string f = Path.Combine(_folder, "usluga"), foreign = Path.Combine(_folder, "usluga2", "a.txt");
+        WriteAll(f, "a.exe", "b.dll", @"stare\a.exe");
+        WriteAll(Path.GetDirectoryName(foreign)!, "a.txt");
+        File.WriteAllLines(Path.Combine(f, "stare", "dodane.lista"), [@"..\usluga2\a.txt", foreign, "b.dll"]);
+        ServiceInstaller.Restore(Path.Combine(f, "stare"));
+        Assert.True(File.Exists(foreign));
+        Assert.Equal([@"a.exe=stare\a.exe"], ReadAll(f));
+    }
+
+    [Fact]
+    public void Driver_folder_loses_its_own_permissions()
+    {
+        var d = Directory.CreateDirectory(Path.Combine(_folder, "driver", "wireguard"));
+        DirectorySecurity u = d.GetAccessControl();
+        u.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-1-0"), FileSystemRights.FullControl, AccessControlType.Allow));
+        u.SetAccessRuleProtection(true, true);
+        d.SetAccessControl(u);
+        ServiceInstaller.InheritAccess(d.Parent!.FullName);
+        Assert.False(d.GetAccessControl().AreAccessRulesProtected);
+        Assert.Empty(d.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier)));
+        Assert.NotEmpty(d.GetAccessControl().GetAccessRules(false, true, typeof(SecurityIdentifier)));
+    }
+
     /// <summary>A real exe, because the version decides whether the program is copied.</summary>
     private string MakeProgram(string name, params string[] files)
     {
@@ -415,7 +482,45 @@ public sealed class ServiceTests : IDisposable
     }
 
     [Fact]
-    public void Knows_who_is_signed_in() => Assert.Contains(ProgramRelocation.SessionUser(), new[] { "", Environment.UserName }, StringComparer.OrdinalIgnoreCase);
+    public void Moving_the_program_does_not_overwrite_files_of_the_user()
+    {
+        string[] users = ["biuro.wgfrog", @"docs\dom.conf", "notatki.txt", "WG-Frog.log"];
+        string from = MakeProgram("usluga", [.. users, "WG-Frog-tunele.json", "LICENSE"]), to = Path.Combine(_folder, "b");
+        WriteAll(to, [.. users, "LICENSE"]);
+        foreach (string p in users.Append("LICENSE")) File.WriteAllText(Path.Combine(to, p), "nowsze");
+        ProgramRelocation.Copy(from, to);
+        Assert.All(users, p => Assert.Equal("nowsze", File.ReadAllText(Path.Combine(to, p))));
+        Assert.Equal("LICENSE", File.ReadAllText(Path.Combine(to, "LICENSE")));
+        Assert.True(ProgramRelocation.HasTunnels(to));
+        Assert.False(ProgramRelocation.IsOlder(to, from));
+    }
+
+    [Fact]
+    public void Interrupted_move_finishes_next_time()
+    {
+        string from = MakeProgram("usluga", "WG-Frog-sejf.json", "WG-Frog-tunele-sprzed-hasla.json", "biuro.wgfrog"), to = Path.Combine(_folder, "b");
+        using (File.Open(Path.Combine(from, "biuro.wgfrog"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => ProgramRelocation.Copy(from, to));
+        Assert.True(File.Exists(Path.Combine(to, "WG-Frog-sejf.json")));
+        Assert.False(ProgramRelocation.HasTunnels(to));
+        File.WriteAllText(Path.Combine(to, "WG-Frog-sejf.json"), "nowsze");   // someone opened the program in the meantime
+        ProgramRelocation.Copy(from, to);
+        Assert.True(ProgramRelocation.HasTunnels(to));
+        Assert.Equal(["WG-Frog-sejf.json=nowsze", "WG-Frog-tunele-sprzed-hasla.json=WG-Frog-tunele-sprzed-hasla.json", "WG-Frog.exe", "biuro.wgfrog=biuro.wgfrog"], ReadAll(to));
+    }
+
+    [Fact]
+    public void Damaged_tunnels_alone_do_not_stop_the_move()
+    {
+        string from = MakeProgram("usluga", "WG-Frog-tunele.json"), to = Path.Combine(_folder, "b");
+        WriteAll(to, "WG-Frog-tunele.json.20261229-120000.uszkodzony");
+        Assert.False(ProgramRelocation.HasTunnels(to));
+        ProgramRelocation.Copy(from, to);
+        Assert.True(ProgramRelocation.HasTunnels(to));
+    }
+
+    [Fact]
+    public void Knows_who_is_signed_in() => Assert.Contains(ProgramRelocation.SessionUser(), new[] { "\\", WindowsIdentity.GetCurrent().Name }, StringComparer.OrdinalIgnoreCase);
 
     [Fact]
     public void Failed_move_leaves_no_partial_tunnels()

@@ -2,7 +2,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using FrogVXLAN.Security;
+using FrogVXLAN.WireGuard;
 
 namespace FrogVXLAN.Service;
 
@@ -16,14 +18,28 @@ internal static partial class ProgramRelocation
     /// Whether the person at the computer is the one the program runs as. Someone with an ordinary account gives consent with the password
     /// of an administrator, and then the target folder would be in the administrator's profile, which that person cannot open.
     /// </summary>
-    public static bool IsOwnProfile => SessionUser() is var user && (user.Length == 0 || user.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase));
+    public static bool IsOwnProfile
+    {
+        get
+        {
+            using WindowsIdentity me = WindowsIdentity.GetCurrent();
+            return SessionUser().Equals(me.Name, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
+    /// <summary>Together with the domain or the computer name, because a local and a domain account may have the same name. When Windows does not say, it matches nobody.</summary>
     internal static string SessionUser()
     {
-        const int currentSession = -1, userName = 5;
-        if (WTSQuerySessionInformation(0, currentSession, userName, out nint text, out _) == 0) return "";
-        try { return Marshal.PtrToStringUni(text) ?? ""; }
-        finally { WTSFreeMemory(text); }
+        const int userName = 5, domainName = 7;
+        return $"{Query(domainName)}\\{Query(userName)}";
+
+        static string Query(int what)
+        {
+            const int currentSession = -1;
+            if (WTSQuerySessionInformation(0, currentSession, what, out nint text, out _) == 0) return "";
+            try { return Marshal.PtrToStringUni(text) ?? ""; }
+            finally { WTSFreeMemory(text); }
+        }
     }
 
     [LibraryImport("wtsapi32.dll", EntryPoint = "WTSQuerySessionInformationW")]
@@ -32,28 +48,48 @@ internal static partial class ProgramRelocation
 
     private static string ExeIn(string folder) => Path.Combine(folder, Path.GetFileName(ServiceInstaller.FilePath));
 
+    /// <summary>Whether the folder has tunnels in use. An interrupted copying does not count, because the rest of the files is still missing.</summary>
+    public static bool HasTunnels(string folder) => !File.Exists(Path.Combine(folder, UnfinishedMarker)) && TunnelStore.CurrentNames.Any(p => File.Exists(Path.Combine(folder, p)));
+
+    /// <summary>Also when there is no program there at all.</summary>
+    public static bool IsOlder(string target, string source) => ServiceInstaller.FileVersion(ExeIn(target)) < ServiceInstaller.FileVersion(ExeIn(source));
+
+    private const string UnfinishedMarker = "WG-Frog-copying.tmp";
+
     /// <summary>
-    /// Never overwrites tunnels: the ones left in the old folder get older with time, and someone may start that copy again.
-    /// The order matters when the copying is interrupted: the exe is the last file of the program and the file with the current tunnels is the first one of the data,
-    /// so a repeated start either finishes the work or finds everything it needs.
+    /// Overwrites only the files of the program. The tunnels, exports and everything else the user has in the target folder are newer than those
+    /// left in the old one. The order matters when the copying is interrupted: the exe is the last file of the program and the file with the current tunnels
+    /// is the first one of the rest, so a repeated start finishes the work.
     /// </summary>
     public static void Copy(string source, string target)
     {
         string[] files = [.. new DirectoryInfo(source).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true })
             .Select(p => Path.GetRelativePath(source, p.FullName)).Where(p => !ServiceInstaller.OwnFolders.Contains(p.Split('\\')[0], StringComparer.OrdinalIgnoreCase))];
-        bool hasTunnels = TunnelStore.ExistsIn(target);
-        if (ServiceInstaller.FileVersion(ExeIn(target)) < ServiceInstaller.FileVersion(ExeIn(source)))
-            foreach (string p in files.Where(p => !IsData(p)).OrderBy(p => ExeIn("") == p)) CopyFile(Path.Combine(source, p), Path.Combine(target, p));
+        bool hasTunnels = HasTunnels(target);
+        if (IsOlder(target, source))
+            foreach (string p in files.Where(IsProgramFile).OrderBy(p => ExeIn("").Equals(p, StringComparison.OrdinalIgnoreCase))) CopyFile(Path.Combine(source, p), Path.Combine(target, p), true);
         if (hasTunnels) return;
-        string[] current = [Path.GetFileName(TunnelStore.VaultPath), Path.GetFileName(TunnelStore.NewPath), Path.GetFileName(TunnelStore.LegacyPath)];   // as in TunnelStore.Load
-        foreach (string p in files.Where(IsData).OrderBy(p => Array.IndexOf(current, p) is >= 0 and var i ? i : current.Length)) CopyFile(Path.Combine(source, p), Path.Combine(target, p));
+        string marker = Path.Combine(target, UnfinishedMarker);
+        UserData.Unprivileged(() => { File.WriteAllBytes(marker, []); return 0; });
+        string[] current = TunnelStore.CurrentNames;
+        foreach (string p in files.Where(p => !IsProgramFile(p) && p != UnfinishedMarker).OrderBy(p => Array.FindIndex(current, c => c.Equals(p, StringComparison.OrdinalIgnoreCase)) is >= 0 and var i ? i : current.Length))
+            if (!File.Exists(Path.Combine(target, p))) CopyFile(Path.Combine(source, p), Path.Combine(target, p), false);
+        UserData.Unprivileged(() => { File.Delete(marker); return 0; });
     }
 
-    /// <summary>What the program writes next to itself: tunnels, the log and the error file.</summary>
-    private static bool IsData(string path) => TunnelStore.IsTunnelFile(path) || path.StartsWith("WG-Frog.log", StringComparison.OrdinalIgnoreCase) || path.Equals("WG-Frog-blad.txt", StringComparison.OrdinalIgnoreCase);
+    private static readonly string[] ProgramFiles = ["WG-Frog.exe", "WG-Frog.deps.json", "WG-Frog.runtimeconfig.json", "LICENSE", "NOTICE.md", "README.md", "README.pl.md"];
+    private static readonly string[] ProgramFolders = [.. DriverFiles.FolderNames, "docs", "Help", "licenses"];
+
+    /// <summary>A file from our package. Anything unknown belongs to the user, and so do exported tunnels wherever they were saved.</summary>
+    private static bool IsProgramFile(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".wgfrog" or ".conf" => false,
+        ".dll" => true,   // the lite version
+        _ => ProgramFiles.Contains(path, StringComparer.OrdinalIgnoreCase) || path.Contains('\\') && ProgramFolders.Contains(path.Split('\\')[0], StringComparer.OrdinalIgnoreCase),
+    };
 
     /// <summary>Any program of the user could plant a link in the target folder, so everything there is opened without administrator rights.</summary>
-    private static void CopyFile(string file, string target)
+    private static void CopyFile(string file, string target, bool overwrite)
     {
         string tmp = $"{target}.{Guid.NewGuid():N}.tmp";
         try
@@ -70,7 +106,7 @@ internal static partial class ProgramRelocation
                 from.Position = to.Position = 0;
                 if (!SHA256.HashData(from).AsSpan().SequenceEqual(SHA256.HashData(to))) throw new IOException(T($"Kopia pliku {Path.GetFileName(file)} różni się od oryginału.", $"The copy of {Path.GetFileName(file)} differs from the original."));
             }
-            UserData.Unprivileged(() => { File.Move(tmp, target, true); return 0; });
+            UserData.Unprivileged(() => { File.Move(tmp, target, overwrite); return 0; });
         }
         catch
         {
