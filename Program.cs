@@ -79,7 +79,7 @@ internal static partial class Program
             return;
         }
         string reserved = T($"Folder {here} jest zarezerwowany dla usługi WG-Frog, więc program nie może stąd działać.\n\n", $"The folder {here} is reserved for the WG-Frog service, so the program cannot run from here.\n\n");
-        if (!ProgramRelocation.IsOwnProfile)
+        if (!ProgramRelocation.IsOwnProfile || ServiceInstaller.IsLite)   // the lite version could replace the standalone one, and only that one runs as a service
         {
             QuestionDialog.ShowWarning(null, reserved + T($"Skopiuj cały ten folder w inne miejsce, na przykład do C:\\Narzedzia\\WG-Frog, i uruchom WG-Frog stamtąd na tym samym koncie administratora ({Environment.UserName}). Tunele przejdą razem z nim.", $"Copy this whole folder to another place, for example C:\\Tools\\WG-Frog, and start WG-Frog from there with the same administrator account ({Environment.UserName}). Your tunnels will move with it."));
             return;

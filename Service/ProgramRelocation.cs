@@ -58,35 +58,34 @@ internal static partial class ProgramRelocation
 
     /// <summary>
     /// Overwrites only the files of the program. The tunnels, exports and everything else the user has in the target folder are newer than those
-    /// left in the old one. The order matters when the copying is interrupted: the exe is the last file of the program and the file with the current tunnels
-    /// is the first one of the rest, so a repeated start finishes the work.
+    /// left in the old one. The exe goes last: when the copying is interrupted, there is no new program that could start with an empty list,
+    /// and a repeated start finishes the work.
     /// </summary>
     public static void Copy(string source, string target)
     {
         string[] files = [.. new DirectoryInfo(source).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true })
             .Select(p => Path.GetRelativePath(source, p.FullName)).Where(p => !ServiceInstaller.OwnFolders.Contains(p.Split('\\')[0], StringComparer.OrdinalIgnoreCase))];
+        string marker = Path.Combine(target, UnfinishedMarker);
         bool hasTunnels = HasTunnels(target);
+        if (!hasTunnels)
+        {
+            UserData.Unprivileged(() => { Directory.CreateDirectory(target); File.WriteAllBytes(marker, []); return 0; });
+            string[] current = TunnelStore.CurrentNames;
+            foreach (string p in files.Where(p => !IsProgramFile(p) && p != UnfinishedMarker).OrderBy(p => Array.FindIndex(current, c => c.Equals(p, StringComparison.OrdinalIgnoreCase)) is >= 0 and var i ? i : current.Length))
+                if (!File.Exists(Path.Combine(target, p))) CopyFile(Path.Combine(source, p), Path.Combine(target, p), false);
+        }
         if (IsOlder(target, source))
             foreach (string p in files.Where(IsProgramFile).OrderBy(p => ExeIn("").Equals(p, StringComparison.OrdinalIgnoreCase))) CopyFile(Path.Combine(source, p), Path.Combine(target, p), true);
-        if (hasTunnels) return;
-        string marker = Path.Combine(target, UnfinishedMarker);
-        UserData.Unprivileged(() => { File.WriteAllBytes(marker, []); return 0; });
-        string[] current = TunnelStore.CurrentNames;
-        foreach (string p in files.Where(p => !IsProgramFile(p) && p != UnfinishedMarker).OrderBy(p => Array.FindIndex(current, c => c.Equals(p, StringComparison.OrdinalIgnoreCase)) is >= 0 and var i ? i : current.Length))
-            if (!File.Exists(Path.Combine(target, p))) CopyFile(Path.Combine(source, p), Path.Combine(target, p), false);
-        UserData.Unprivileged(() => { File.Delete(marker); return 0; });
+        if (!hasTunnels) UserData.Unprivileged(() => { File.Delete(marker); return 0; });
     }
 
-    private static readonly string[] ProgramFiles = ["WG-Frog.exe", "WG-Frog.deps.json", "WG-Frog.runtimeconfig.json", "LICENSE", "NOTICE.md", "README.md", "README.pl.md"];
-    private static readonly string[] ProgramFolders = [.. DriverFiles.FolderNames, "docs", "Help", "licenses"];
+    private static readonly string[] ProgramFiles = ["WG-Frog.exe", "LICENSE", "NOTICE.md", "README.md", "README.pl.md", @"docs\main.png", @"docs\main-pl.png", @"Help\help.en.md", @"Help\help.pl.md",
+        @"licenses\dotnet\LICENSE.TXT", @"licenses\dotnet\THIRD-PARTY-NOTICES.TXT"];
+    private static readonly string[] DriverFileNames = ["wireguard.dll", "OemVista.inf", "tap0901.cat", "tap0901.sys", "tap-windows6-9.27.0.zip", "COPYING", "COPYRIGHT.GPL", "LICENSE.txt", "SOURCE.txt"];
 
-    /// <summary>A file from our package. Anything unknown belongs to the user, and so do exported tunnels wherever they were saved.</summary>
-    private static bool IsProgramFile(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".wgfrog" or ".conf" => false,
-        ".dll" => true,   // the lite version
-        _ => ProgramFiles.Contains(path, StringComparer.OrdinalIgnoreCase) || path.Contains('\\') && ProgramFolders.Contains(path.Split('\\')[0], StringComparer.OrdinalIgnoreCase),
-    };
+    /// <summary>A file from our package, listed by name. Anything else belongs to the user, also in our folders.</summary>
+    internal static bool IsProgramFile(string path) => ProgramFiles.Contains(path, StringComparer.OrdinalIgnoreCase)
+        || path.Contains('\\') && DriverFiles.FolderNames.Contains(path.Split('\\')[0], StringComparer.OrdinalIgnoreCase) && DriverFileNames.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Any program of the user could plant a link in the target folder, so everything there is opened without administrator rights.</summary>
     private static void CopyFile(string file, string target, bool overwrite)

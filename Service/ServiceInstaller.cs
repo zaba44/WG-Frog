@@ -60,9 +60,11 @@ public static class ServiceInstaller
         if (IsLite) throw new InvalidOperationException(T("Usługa działa tylko w wersji samodzielnej, tej do pobrania.", "The service works only in the standalone version, the one available for download."));
         bool existed = IsInstalled, hadProgram = File.Exists(FilePath);
         string newFolder = Path.Combine(Folder, "nowe"), oldFolder = OldFolder;
+        // Before the first change: what we find here may belong to the user, and it would be replaced or deleted.
+        if ((new DirectoryInfo(Folder).LinkTarget != null ? Folder : FindLink(Folder)) is { } link) throw new InvalidOperationException(T($"{link} to dowiązanie do innego folderu, a usługa nie może z niego korzystać. Usuń je i spróbuj ponownie.", $"{link} is a link to another folder, and the service cannot use it. Remove it and try again."));
+        if ((existed ? UpdateFolders : OwnFolders).Select(p => FindForeign(Folder, p)).FirstOrDefault(p => p != null) is { } foreign) throw new InvalidOperationException(T($"Usługa potrzebuje folderu, w którym leży Twój plik {foreign}. Przenieś go w inne miejsce i spróbuj ponownie.", $"The service needs the folder with your file {foreign}. Move it to another place and try again."));
         // A folder moved here from elsewhere keeps its old permissions, and the service would run from files that any program can replace.
         WindowsStartup.SecureFolder(Folder);
-        if (FindLink(Folder) is { } link) throw new InvalidOperationException(T($"{link} to dowiązanie do innego folderu, a usługa nie może z niego korzystać. Usuń je i spróbuj ponownie.", $"{link} is a link to another folder, and the service cannot use it. Remove it and try again."));
         foreach (string driver in DriverFiles.FolderNames) InheritAccess(Path.Combine(Folder, driver));
         try
         {
@@ -238,8 +240,9 @@ public static class ServiceInstaller
     {
         keepProgram |= TunnelStore.ExistsIn(folder);
         bool hasLink = FindLink(folder) != null;   // nothing below a link is ours; the link itself in one of our folders can go
-        if (keepProgram && !hasLink) Retry(() => Restore(Path.Combine(folder, "stare")));
-        foreach (string own in OwnFolders.Where(p => !(keepProgram && hasLink && p == "stare"))) Delete(own);
+        string[] own = [.. OwnFolders.Where(p => !UpdateFolders.Contains(p) || !hasLink && FindForeign(folder, p) == null)];
+        if (keepProgram && own.Contains("stare")) Retry(() => Restore(Path.Combine(folder, "stare")));
+        foreach (string p in own) Delete(p);
         if (!keepProgram)
         {
             Delete(Path.GetFileName(FilePath));
@@ -275,6 +278,27 @@ public static class ServiceInstaller
         return OwnFolders.Concat(DriverFiles.FolderNames).Select(p => Find(new DirectoryInfo(Path.Combine(folder, p)))).FirstOrDefault(p => p != null);
 
         static string? Find(DirectoryInfo d) => d.LinkTarget != null ? d.FullName : !d.Exists ? null : d.EnumerateDirectories().Select(Find).FirstOrDefault(p => p != null);
+    }
+
+    private static readonly string[] UpdateFolders = ["nowe", "stare"];
+
+    /// <summary>A file the service would not have put in one of its folders. The names are ordinary words, so the user may have such a folder too.</summary>
+    internal static string? FindForeign(string folder, string own)
+    {
+        var d = new DirectoryInfo(Path.Combine(folder, own));
+        if (!d.Exists || d.LinkTarget != null) return null;   // links are checked separately
+        return d.EnumerateFiles("*", SearchOption.AllDirectories).FirstOrDefault(p => !IsOurs(Path.GetRelativePath(d.FullName, p.FullName)))?.FullName;
+
+        bool IsOurs(string path)
+        {
+            string[] names = own switch
+            {
+                "dane" => ["tunele.dat", "usluga."],
+                "biblioteki" => [@"WG-Frog\"],
+                _ => [Path.GetFileName(FilePath), AddedMarker, .. DriverFiles.FolderNames.Select(p => p + @"\wireguard\")],
+            };
+            return names.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     /// <summary>Drops the folder's own permissions, which survive a move from another place, so that only the inherited ones apply.</summary>

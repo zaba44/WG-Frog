@@ -409,8 +409,8 @@ public sealed class ServiceTests : IDisposable
         string f = Path.Combine(_folder, "usluga"), foreign = Path.Combine(_folder, "obcy");
         WriteAll(foreign, @"wireguard\amd64\wireguard.dll", @"amd64\wireguard.dll", "a.txt");
         string[] before = ReadAll(foreign);
-        WriteAll(f, ["WG-Frog.exe", @"stare\driver\a.txt", .. withTunnels ? new[] { "WG-Frog-tunele.json" } : []]);
-        File.WriteAllText(Path.Combine(f, "stare", "dodane.lista"), @"driver\a.txt");
+        WriteAll(f, ["WG-Frog.exe", @"stare\driver\wireguard\a.txt", .. withTunnels ? new[] { "WG-Frog-tunele.json" } : []]);
+        File.WriteAllText(Path.Combine(f, "stare", "dodane.lista"), @"driver\wireguard\a.txt");
         Assert.Null(ServiceInstaller.FindLink(f));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(f, link))!);
         Link(Path.Combine(f, link), foreign);
@@ -419,6 +419,40 @@ public sealed class ServiceTests : IDisposable
         Assert.Equal(before, ReadAll(foreign));
         Assert.Equal(withTunnels, File.Exists(Path.Combine(f, "WG-Frog.exe")));
         if (Directory.Exists(Path.Combine(f, link))) Directory.Delete(Path.Combine(f, link));
+    }
+
+    [Theory]
+    [InlineData("stare", "WG-Frog-sejf.json")]
+    [InlineData("nowe", "biuro.wgfrog")]
+    [InlineData("dane", "klienci.txt")]
+    [InlineData("biblioteki", "a.dll")]
+    public void Knows_a_folder_of_the_user_with_the_same_name(string own, string file)
+    {
+        string f = Path.Combine(_folder, "usluga");
+        WriteAll(f, @"dane\tunele.dat", @"dane\usluga.1.log", @"biblioteki\WG-Frog\x\a.dll", @"nowe\WG-Frog.exe", @"nowe\driver\wireguard\LICENSE.txt", @"stare\WG-Frog.exe", @"stare\sterownik\wireguard\amd64\wireguard.dll", @"stare\dodane.lista");
+        Assert.All(ServiceInstaller.OwnFolders, p => Assert.Null(ServiceInstaller.FindForeign(f, p)));
+        WriteAll(f, Path.Combine(own, file));
+        Assert.Equal(Path.Combine(f, own, file), ServiceInstaller.FindForeign(f, own));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Old_backup_of_the_user_does_not_replace_current_tunnels(bool withTunnels)
+    {
+        string f = Path.Combine(_folder, "usluga");
+        WriteAll(f, [@"stare\WG-Frog-sejf.json", @"nowe\biuro.wgfrog", .. withTunnels ? new[] { "WG-Frog-sejf.json" } : []]);
+        string[] before = ReadAll(f);
+        WriteAll(f, @"dane\tunele.dat", @"biblioteki\WG-Frog\a.dll");
+        ServiceInstaller.RemoveFiles(f);
+        Assert.Equal(before, ReadAll(f));
+    }
+
+    [Fact]
+    public void Package_list_knows_every_driver_file()
+    {
+        string driver = Path.Combine(AppContext.BaseDirectory, "driver");
+        Assert.All(Directory.GetFiles(driver, "*", SearchOption.AllDirectories), p => Assert.True(ProgramRelocation.IsProgramFile(Path.GetRelativePath(AppContext.BaseDirectory, p)), p));
     }
 
     [Fact]
@@ -484,7 +518,7 @@ public sealed class ServiceTests : IDisposable
     [Fact]
     public void Moving_the_program_does_not_overwrite_files_of_the_user()
     {
-        string[] users = ["biuro.wgfrog", @"docs\dom.conf", "notatki.txt", "WG-Frog.log"];
+        string[] users = ["biuro.wgfrog", @"docs\dom.conf", @"docs\tunele.zip", @"driver\kopia.zip", "notatki.txt", "WG-Frog.log"];
         string from = MakeProgram("usluga", [.. users, "WG-Frog-tunele.json", "LICENSE"]), to = Path.Combine(_folder, "b");
         WriteAll(to, [.. users, "LICENSE"]);
         foreach (string p in users.Append("LICENSE")) File.WriteAllText(Path.Combine(to, p), "nowsze");
@@ -503,6 +537,7 @@ public sealed class ServiceTests : IDisposable
             Assert.ThrowsAny<IOException>(() => ProgramRelocation.Copy(from, to));
         Assert.True(File.Exists(Path.Combine(to, "WG-Frog-sejf.json")));
         Assert.False(ProgramRelocation.HasTunnels(to));
+        Assert.False(File.Exists(Path.Combine(to, "WG-Frog.exe")));   // nobody can start it with only a part of the files
         File.WriteAllText(Path.Combine(to, "WG-Frog-sejf.json"), "nowsze");   // someone opened the program in the meantime
         ProgramRelocation.Copy(from, to);
         Assert.True(ProgramRelocation.HasTunnels(to));
@@ -523,12 +558,12 @@ public sealed class ServiceTests : IDisposable
     public void Knows_who_is_signed_in() => Assert.Contains(ProgramRelocation.SessionUser(), new[] { "\\", WindowsIdentity.GetCurrent().Name }, StringComparer.OrdinalIgnoreCase);
 
     [Fact]
-    public void Failed_move_leaves_no_partial_tunnels()
+    public void Failed_copy_of_the_program_is_repeated()
     {
         string from = MakeProgram("usluga", "WG-Frog-tunele.json"), to = Path.Combine(_folder, "b");
         Directory.CreateDirectory(Path.Combine(to, "WG-Frog.exe"));   // cannot be replaced by a file
         Assert.ThrowsAny<Exception>(() => ProgramRelocation.Copy(from, to));
-        Assert.Empty(ReadAll(to));
+        Assert.False(ProgramRelocation.HasTunnels(to));
         Directory.Delete(Path.Combine(to, "WG-Frog.exe"));
         ProgramRelocation.Copy(from, to);
         Assert.Equal(["WG-Frog-tunele.json=WG-Frog-tunele.json", "WG-Frog.exe"], ReadAll(to));
