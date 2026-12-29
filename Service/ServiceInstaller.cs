@@ -62,6 +62,8 @@ public static class ServiceInstaller
         string newFolder = Path.Combine(Folder, "nowe"), oldFolder = OldFolder;
         try
         {
+            // A folder moved here from elsewhere keeps its old permissions, and the service would run from files that any program can replace.
+            WindowsStartup.SecureFolder(Folder);
             CopyFiles(newFolder);   // first a complete set of files alongside, so that a lack of space does not stop a running service
             if (existed) Stop();
             Restore(oldFolder);   // a previous update interrupted halfway, for example by a power cut
@@ -74,7 +76,12 @@ public static class ServiceInstaller
         {
             try
             {
-                if (!existed) Remove(_ => { });
+                if (!existed)
+                {
+                    Unregister();
+                    Restore(oldFolder);   // someone may have unpacked the program itself here
+                    RemoveFiles(Folder);
+                }
                 else
                 {
                     if (Directory.Exists(oldFolder))
@@ -90,7 +97,7 @@ public static class ServiceInstaller
             catch (Exception e) { log(T("UWAGA: po nieudanej zmianie usługa nie działa: ", "WARNING: after a failed change the service is not running: ") + e.Message); }
             throw;
         }
-        DriverFiles.RemoveOldFolder(Folder);
+        if (!TunnelStore.ExistsIn(Folder)) DriverFiles.RemoveOldFolder(Folder);
         try { if (Directory.Exists(oldFolder)) Directory.Delete(oldFolder, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log(e.Message); }
         log(T($"Usługa WG-Frog {FileVersion(FilePath)} działa.", $"WG-Frog service {FileVersion(FilePath)} is running."));
@@ -204,19 +211,61 @@ public static class ServiceInstaller
 
     public static void Remove(Action<string> log)
     {
+        Unregister();
+        RemoveFiles(Folder);
+        log(T("Usługa WG-Frog usunięta razem z zapisanymi w niej kluczami.", "WG-Frog service removed together with the keys it stored."));
+    }
+
+    private static void Unregister()
+    {
         if (IsInstalled)
         {
             Stop();
             RunSc("delete", Name);
         }
         WindowsNetwork.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "program=" + FilePath);
-        for (int i = 0; Directory.Exists(Folder); i++)
-        {
-            try { Directory.Delete(Folder, true); }
-            catch (Exception e) when (i < 20 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
-        }
-        log(T("Usługa WG-Frog usunięta razem z zapisanymi w niej kluczami.", "WG-Frog service removed together with the keys it stored."));
     }
+
+    /// <summary>
+    /// Deletes only what the service put here. Up to version 0.9.0 the whole folder went, and people do unpack the program into Program Files\WG-Frog,
+    /// so their tunnels would go with it. With tunnels here the exe and the driver stay too, because they belong to that program.
+    /// </summary>
+    internal static void RemoveFiles(string folder)
+    {
+        bool hasTunnels = TunnelStore.ExistsIn(folder);
+        if (hasTunnels) Retry(() => Restore(Path.Combine(folder, "stare")));
+        foreach (string own in OwnFolders) Delete(own);
+        if (!hasTunnels)
+        {
+            Delete(Path.GetFileName(FilePath));
+            foreach (string driver in DriverFiles.FolderNames)
+            {
+                Delete(Path.Combine(driver, "wireguard"));
+                DeleteEmpty(Path.Combine(folder, driver));
+            }
+        }
+        DeleteEmpty(folder);
+
+        void Delete(string name)
+        {
+            string path = Path.Combine(folder, name);
+            Retry(() => { if (Directory.Exists(path)) Directory.Delete(path, true); else if (File.Exists(path)) File.Delete(path); });
+        }
+
+        static void DeleteEmpty(string path) => Retry(() => { if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path); });
+
+        static void Retry(Action work)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { work(); return; }
+                catch (Exception e) when (i < 20 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(250); }
+            }
+        }
+    }
+
+    /// <summary>Folders that only the service creates in its folder: its tunnels, unpacked libraries and an update in progress.</summary>
+    internal static readonly string[] OwnFolders = ["dane", "biblioteki", "nowe", "stare"];
 
     private static void CopyFiles(string destination)
     {

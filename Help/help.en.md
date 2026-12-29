@@ -23,6 +23,8 @@ When a new version is out, the program shows a notification and a **New version*
 
 Click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay, and the copy started after sign-in updates itself. The `driver` folder must be next to the program. Up to version 0.8.3 it was called `sterownik`; that one works too, so replacing the exe file alone is enough.
 
+The folder `C:\Program Files\WG-Frog` belongs to the service. If your program is there, it offers on start to copy itself together with your tunnels to `%LOCALAPPDATA%\Programs\WG-Frog` and puts a shortcut on the desktop. The old folder stays as it is. Put later versions into the new one: right-click the shortcut and choose **Open file location**.
+
 ## List and states
 
 - **Connected**: the server replied within the last 3 minutes.

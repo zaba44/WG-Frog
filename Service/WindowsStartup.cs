@@ -148,7 +148,7 @@ public static class WindowsStartup
     }
 
     /// <summary>Only administrators and the system can write, also when Windows makes the user rather than the group the owner of the files.</summary>
-    private static void PrepareFolder(string folder)
+    internal static void SecureFolder(string folder)
     {
         var u = new DirectorySecurity();
         u.SetAccessRuleProtection(true, false);
@@ -158,6 +158,11 @@ public static class WindowsStartup
         u.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
         var d = new DirectoryInfo(folder);
         if (d.Exists) d.SetAccessControl(u); else d.Create(u);
+    }
+
+    private static void PrepareFolder(string folder)
+    {
+        SecureFolder(folder);
         Directory.CreateDirectory(Path.Combine(folder, "temp"));
         Directory.CreateDirectory(UnpackedFolder);
     }

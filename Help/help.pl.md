@@ -23,6 +23,8 @@ Gdy wyjdzie nowa wersja, program pokaże powiadomienie i przycisk **Nowa wersja*
 
 Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają, a kopia uruchamiana po zalogowaniu odświeża się sama. Folder `driver` musi leżeć obok programu. Do wersji 0.8.3 nazywał się `sterownik` i ten też działa, więc wystarczy podmienić sam plik exe.
 
+Folder `C:\Program Files\WG-Frog` należy do usługi. Jeśli masz tam program, po uruchomieniu zaproponuje on skopiowanie siebie razem z tunelami do `%LOCALAPPDATA%\Programs\WG-Frog` i zrobi skrót na pulpicie. Stary folder zostaje bez zmian. Kolejne wersje wgrywaj już do nowego: kliknij skrót prawym przyciskiem i wybierz **Otwórz lokalizację pliku**.
+
 ## Lista i stany
 
 - **Połączony**: serwer odpowiedział w ciągu ostatnich 3 minut.

@@ -155,6 +155,13 @@ public sealed class TunnelStore
     /// <summary>The file of version 0.2, when the program was called FrogVXLAN. Read only; saving already goes to the new one.</summary>
     internal static string LegacyPath => Path.Combine(Folder, "FrogVXLAN-tunele.json");
 
+    /// <summary>Whether someone's tunnels are in this folder, also only as a backup or a damaged file.</summary>
+    internal static bool ExistsIn(string folder) => Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(p => IsTunnelFile(Path.GetFileName(p)));
+
+    internal static bool IsTunnelFile(string name) =>
+        (name.StartsWith("WG-Frog-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("FrogVXLAN-", StringComparison.OrdinalIgnoreCase))
+        && name.Contains(".json", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A damaged file is not silently overwritten: it is kept under another name and the error goes to the log.</summary>
     public static TunnelStore Load(Action<string> log)
     {

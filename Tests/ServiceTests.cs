@@ -319,6 +319,116 @@ public sealed class ServiceTests : IDisposable
         finally { Directory.Delete(f, true); }
     }
 
+    private static void WriteAll(string folder, params string[] files)
+    {
+        foreach (string p in files)
+        {
+            string file = Path.Combine(folder, p);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, p);
+        }
+    }
+
+    private static string[] ReadAll(string folder) => !Directory.Exists(folder) ? [] :
+        [.. Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(folder, p) + (new FileInfo(p).Length < 1000 ? "=" + File.ReadAllText(p) : "")).Order(StringComparer.Ordinal)];
+
+    private static readonly string[] ServiceFiles = ["WG-Frog.exe", @"driver\wireguard\amd64\wireguard.dll", @"dane\tunele.dat", @"dane\usluga.log", @"biblioteki\x\a.dll"];
+
+    [Fact]
+    public void Removing_the_service_deletes_only_its_own_files()
+    {
+        string f = Path.Combine(_folder, "usluga");
+        WriteAll(f, ServiceFiles);
+        ServiceInstaller.RemoveFiles(f);
+        Assert.False(Directory.Exists(f));
+        ServiceInstaller.RemoveFiles(f);   // nothing to do is not an error
+
+        WriteAll(f, [.. ServiceFiles, "moje.txt", @"driver\tap-windows6\tap.sys"]);
+        ServiceInstaller.RemoveFiles(f);
+        Assert.Equal([@"driver\tap-windows6\tap.sys=driver\tap-windows6\tap.sys", "moje.txt=moje.txt"], ReadAll(f));
+    }
+
+    [Theory]
+    [InlineData("WG-Frog-tunele.json")]
+    [InlineData("WG-Frog-sejf.json")]
+    [InlineData("FrogVXLAN-tunele.json")]
+    [InlineData("WG-Frog-tunele-sprzed-hasla.json")]
+    [InlineData("WG-Frog-tunele.json.20261229-120000.uszkodzony")]
+    public void Removing_the_service_keeps_tunnels_and_their_program(string tunnels)
+    {
+        string f = Path.Combine(_folder, "usluga");
+        string[] mine = ["WG-Frog.exe", @"driver\wireguard\amd64\wireguard.dll", @"sterownik\tap-windows6\tap.sys", "WG-Frog.log", tunnels];
+        WriteAll(f, mine);
+        string[] before = ReadAll(f);
+        WriteAll(f, ServiceFiles);
+        ServiceInstaller.RemoveFiles(f);
+        Assert.Equal(before, ReadAll(f));
+    }
+
+    [Fact]
+    public void Interrupted_installation_gives_back_the_program_that_was_there()
+    {
+        string f = Path.Combine(_folder, "usluga"), fresh = Path.Combine(f, "nowe");
+        WriteAll(f, "WG-Frog.exe", "WG-Frog-tunele.json", @"driver\wireguard\amd64\wireguard.dll");
+        string[] before = ReadAll(f);
+        Directory.CreateDirectory(Path.Combine(fresh, "driver", "wireguard", "arm64"));
+        File.WriteAllText(Path.Combine(fresh, "WG-Frog.exe"), "nowy");
+        File.WriteAllText(Path.Combine(fresh, "driver", "wireguard", "arm64", "wireguard.dll"), "nowy");
+        ServiceInstaller.Swap(fresh, Path.Combine(f, "stare"));
+        WriteAll(f, @"dane\tunele.dat");
+        ServiceInstaller.RemoveFiles(f);
+        Assert.Equal(before, ReadAll(f));
+    }
+
+    /// <summary>A real exe, because the version decides whether the program is copied.</summary>
+    private string MakeProgram(string name, params string[] files)
+    {
+        string f = Path.Combine(_folder, name);
+        WriteAll(f, files);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), Path.Combine(f, "WG-Frog.exe"));
+        return f;
+    }
+
+    [Fact]
+    public void Program_moves_out_of_the_service_folder_with_tunnels()
+    {
+        string[] mine = [@"driver\tap-windows6\tap.sys", @"driver\wireguard\amd64\wireguard.dll", @"Help\help.pl.md", "WG-Frog-sejf.json", "WG-Frog-tunele-sprzed-hasla.json", "WG-Frog.log"];
+        string from = MakeProgram("usluga", [.. mine, @"dane\tunele.dat", @"biblioteki\a.dll", @"stare\WG-Frog.exe", @"nowe\WG-Frog.exe"]), to = Path.Combine(_folder, "a", "b");
+        string[] before = ReadAll(from);
+        ProgramRelocation.Copy(from, to);
+        Assert.Equal(mine.Select(p => p + "=" + p).Append("WG-Frog.exe").Order(StringComparer.Ordinal), ReadAll(to));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(from, "WG-Frog.exe")), File.ReadAllBytes(Path.Combine(to, "WG-Frog.exe")));
+        Assert.Equal(before, ReadAll(from));
+    }
+
+    [Fact]
+    public void Moving_the_program_again_does_not_overwrite_newer_tunnels()
+    {
+        string from = MakeProgram("usluga", "WG-Frog-tunele.json", "WG-Frog.log", "LICENSE"), to = Path.Combine(_folder, "b");
+        WriteAll(to, "WG-Frog-sejf.json");
+        string[] tunnels = ReadAll(to);
+        ProgramRelocation.Copy(from, to);   // the program is missing there, the tunnels are not
+        Assert.Equal([.. new[] { "LICENSE=LICENSE", "WG-Frog.exe" }, .. tunnels], ReadAll(to).OrderBy(p => p.StartsWith("WG-Frog-")));
+        File.WriteAllText(Path.Combine(from, "LICENSE"), "inna");
+        ProgramRelocation.Copy(from, to);   // the same version
+        Assert.Equal("LICENSE", File.ReadAllText(Path.Combine(to, "LICENSE")));
+    }
+
+    [Fact]
+    public void Knows_who_is_signed_in() => Assert.Contains(ProgramRelocation.SessionUser(), new[] { "", Environment.UserName }, StringComparer.OrdinalIgnoreCase);
+
+    [Fact]
+    public void Failed_move_leaves_no_partial_tunnels()
+    {
+        string from = MakeProgram("usluga", "WG-Frog-tunele.json"), to = Path.Combine(_folder, "b");
+        Directory.CreateDirectory(Path.Combine(to, "WG-Frog.exe"));   // cannot be replaced by a file
+        Assert.ThrowsAny<Exception>(() => ProgramRelocation.Copy(from, to));
+        Assert.Empty(ReadAll(to));
+        Directory.Delete(Path.Combine(to, "WG-Frog.exe"));
+        ProgramRelocation.Copy(from, to);
+        Assert.Equal(["WG-Frog-tunele.json=WG-Frog-tunele.json", "WG-Frog.exe"], ReadAll(to));
+    }
+
     [Fact]
     public void Driver_folder_from_0_8_3_still_works()
     {

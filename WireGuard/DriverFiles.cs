@@ -11,6 +11,7 @@ internal static class DriverFiles
 {
     public const string FolderName = "driver";
     private const string OldFolderName = "sterownik";
+    public static readonly string[] FolderNames = [FolderName, OldFolderName];
 
     /// <summary>The copies in Program Files always get the whole new folder, so the old one is no longer needed there.</summary>
     public static void RemoveOldFolder(string copyFolder) => ServiceInstaller.DeleteFolder(Path.Combine(copyFolder, OldFolderName));

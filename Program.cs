@@ -37,14 +37,14 @@ internal static partial class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
         _exe = GenuineFiles.LockFile(Environment.ProcessPath!);
+        Language.SetLanguage(AppLanguage.FollowWindows);   // the settings are not loaded yet, and a question may already appear here
         if (ServiceInstaller.IsRunningFromServiceCopy)
         {
-            QuestionDialog.ShowWarning(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
+            LeaveServiceFolder();
             return 0;
         }
         if (WindowsStartup.IsRunningFromStartupCopy && !SetUserData(args)) return 0;
         TrayIcon.AllowTaskbarMessage();
-        Language.SetLanguage(AppLanguage.FollowWindows);   // the settings are not loaded yet, and a question may already appear here
         bool withWindows = args.Contains(WindowsStartup.Argument);
 
         // Two windows would fight over the same adapters and ports. The name comes from version 0.2, so as not to start beside it.
@@ -63,6 +63,54 @@ internal static partial class Program
         _aliveSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-jestem");
         Application.Run(new MainWindow([.. args.SkipWhile(a => a is not ("--polacz" or "--connect")).Skip(1)], withWindows));
         return 0;
+    }
+
+    /// <summary>
+    /// Program Files\WG-Frog belongs to the service, but it is also the first place people unpack the program to. A window opened here would share
+    /// the exe with the service, so the program moves to the user's own folder. Nothing is deleted here.
+    /// </summary>
+    private static void LeaveServiceFolder()
+    {
+        string here = ServiceInstaller.Folder, target = ProgramRelocation.Target;
+        bool tunnelsHere = TunnelStore.ExistsIn(here), tunnelsThere = TunnelStore.ExistsIn(target);
+        if (!tunnelsHere && !tunnelsThere && ServiceInstaller.IsInstalled)
+        {
+            QuestionDialog.ShowWarning(null, T("Ten plik należy do usługi WG-Frog. Otwórz program ze swojego folderu, tam są Twoje tunele.", "This file belongs to the WG-Frog service. Open the program from its own folder; your tunnels are there."));
+            return;
+        }
+        string reserved = T($"Folder {here} jest zarezerwowany dla usługi WG-Frog, więc program nie może stąd działać.\n\n", $"The folder {here} is reserved for the WG-Frog service, so the program cannot run from here.\n\n");
+        if (!ProgramRelocation.IsOwnProfile)
+        {
+            QuestionDialog.ShowWarning(null, reserved + T($"Skopiuj cały ten folder w inne miejsce, na przykład do C:\\Narzedzia\\WG-Frog, i uruchom WG-Frog stamtąd na tym samym koncie administratora ({Environment.UserName}). Tunele przejdą razem z nim.", $"Copy this whole folder to another place, for example C:\\Tools\\WG-Frog, and start WG-Frog from there with the same administrator account ({Environment.UserName}). Your tunnels will move with it."));
+            return;
+        }
+        string shortcut = T(" Na pulpicie pojawi się skrót.", " A shortcut will appear on the desktop.");
+        bool agreed = tunnelsThere
+            ? QuestionDialog.Confirm(null, reserved + T($"Masz już WG-Frog z tunelami w {target}. Otworzyć go?", $"You already have WG-Frog with tunnels in {target}. Open it?") +
+                (tunnelsHere ? T("\n\nTunele z tego folderu zostaną tu bez zmian i nie dołączą do tamtych.", "\n\nThe tunnels in this folder will stay here unchanged and will not be added to those.") : ""), T("Otwórz", "Open"))
+            : QuestionDialog.Confirm(null, reserved + (tunnelsHere
+                ? T($"Skopiować go razem z tunelami do {target} i otworzyć stamtąd?{shortcut} Tutaj nic nie zostanie usunięte.", $"Copy it together with your tunnels to {target} and open it from there?{shortcut} Nothing here will be deleted.")
+                : T($"Skopiować go do {target} i otworzyć stamtąd?{shortcut}", $"Copy it to {target} and open it from there?{shortcut}")), T("Skopiuj i otwórz", "Copy and open"));
+        if (!agreed) return;
+        try
+        {
+            using (var single = new Mutex(false, @"Global\FrogVXLAN"))
+            {
+                bool isFree = TryAcquire(single, 0);
+                if (!isFree && !tunnelsThere)
+                {
+                    QuestionDialog.ShowWarning(null, T("WG-Frog już działa. Zakończ go (prawy przycisk na ikonie przy zegarze, „Zakończ”) i uruchom ten plik ponownie.", "WG-Frog is already running. Quit it (right-click the tray icon, “Quit”) and run this file again."));
+                    return;
+                }
+                if (isFree) ProgramRelocation.Copy(here, target);   // a running one only comes to the front
+            }
+            ProgramRelocation.CreateShortcut(target);
+            ProgramRelocation.Open(target);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            QuestionDialog.ShowWarning(null, T($"Nie udało się przenieść programu do {target}: {e.Message}\n\nTutaj nic się nie zmieniło. Skopiuj cały folder {here} w inne miejsce, na przykład do Dokumentów, i uruchom WG-Frog stamtąd.", $"Could not move the program to {target}: {e.Message}\n\nNothing has changed here. Copy the whole folder {here} to another place, for example Documents, and start WG-Frog from there."));
+        }
     }
 
     /// <summary>The protected copy gets the data folder from the task. A removable drive may appear a moment after sign-in.</summary>
