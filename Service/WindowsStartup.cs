@@ -34,7 +34,7 @@ public static class WindowsStartup
     private static string UnpackedFolder => Path.Combine(Folder, "biblioteki");
 
     /// <summary>Whether this process is the protected copy.</summary>
-    public static bool IsRunningFromStartupCopy => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsRunningFromStartupCopy => IsSamePath(Environment.ProcessPath!, FilePath);
 
     private static readonly Lock SyncRoot = new();
 
@@ -231,6 +231,7 @@ public static class WindowsStartup
         }
     }
 
+    /// <summary>GetFullPath also expands short names such as PROGRA~1, under which a program can be started too.</summary>
     internal static bool IsSamePath(string a, string b) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
 
     private static dynamic OpenScheduler()

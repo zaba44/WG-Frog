@@ -20,7 +20,7 @@ internal static class InstalledProgram
 
     public const string RestartArgument = "--after-restart";
 
-    public static bool IsRunning => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsRunning => WindowsStartup.IsSamePath(Environment.ProcessPath!, FilePath);
 
     /// <summary>
     /// A start past the shortcut by a program that already has administrator rights. A start by the user has none and ends in Program.Elevate.

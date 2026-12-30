@@ -78,18 +78,18 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// In a protected folder only the launcher may get administrator rights: this exe would take the user's environment variables along. They also
+    /// Only the launcher next to this exe may get administrator rights: the exe itself would take the user's environment variables along. They also
     /// say nothing here about how the program was started, because any program can set them.
     /// </summary>
     private static void Elevate(string[] args)
     {
-        string file = InstalledProgram.IsRunning ? InstalledProgram.LauncherPath : WindowsStartup.IsRunningFromStartupCopy ? WindowsStartup.LauncherPath : Environment.ProcessPath!;
-        try { using Process? p = Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(file) }); }
+        string file = Path.Combine(AppContext.BaseDirectory, Path.GetFileName(InstalledProgram.LauncherPath));
+        try { using Process? p = Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory }); }
         catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { /* the user did not agree in the Windows consent window */ }
         catch (System.ComponentModel.Win32Exception e)
         {
             string reason = new System.ComponentModel.Win32Exception(e.NativeErrorCode).Message;   // without the English text that .NET adds
-            MessageBox.Show(T($"Nie udało się uruchomić {file}.\n{reason}\n\nZainstaluj WG-Frog jeszcze raz.", $"Could not start {file}.\n{reason}\n\nInstall WG-Frog again."), "WG-Frog", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(T($"Nie udało się uruchomić {file}.\n{reason}\n\nOtwórz WG-Frog z menu Start. Jeśli to nie pomoże, zainstaluj go jeszcze raz.", $"Could not start {file}.\n{reason}\n\nOpen WG-Frog from the Start menu. If that does not help, install it again."), "WG-Frog", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

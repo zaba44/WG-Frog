@@ -27,7 +27,7 @@ public static class ServiceInstaller
     public static string DataFolder => Path.Combine(Folder, "dane");
 
     /// <summary>Whether this process is the service or one of its tunnels.</summary>
-    public static bool IsRunningFromServiceCopy => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
+    public static bool IsRunningFromServiceCopy => WindowsStartup.IsSamePath(Environment.ProcessPath!, FilePath);
 
     public static bool IsInstalled
     {
