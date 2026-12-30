@@ -1,6 +1,6 @@
 # WG-Frog: pomoc
 
-[English](pomoc.en.md)
+[English](help.en.md)
 
 WG-Frog łączy komputer z serwerami WireGuard. Może trzymać kilka tuneli naraz i do jednego z nich dołączyć VXLAN. Aplikacja WireGuard nie jest mu potrzebna, ale może działać obok.
 
