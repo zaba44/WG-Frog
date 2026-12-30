@@ -86,7 +86,7 @@ dotnet publish FrogVXLAN.csproj -c Release -r win-x64 --self-contained true -p:P
 dotnet test Tests/FrogVXLAN.Tests.csproj
 ```
 
-`build.bat` does the same from a menu. It can also make the installer from `Installer/setup.iss`, which needs [Inno Setup 7](https://jrsoftware.org/isdl.php).
+`build.bat` does the same from a menu. It can also make the installer from `Installer/setup.iss`, which needs [Inno Setup 7](https://jrsoftware.org/isdl.php) and the program built with `-p:ForInstaller=true`.
 
 `Autostart/WG-Frog-start.exe` is a small C launcher built from `Autostart/start.c`. Rebuild it with `Autostart/build.bat` (needs Visual Studio Build Tools with C++) only if you change it.
 

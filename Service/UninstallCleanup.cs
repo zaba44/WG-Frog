@@ -25,7 +25,7 @@ internal static class UninstallCleanup
             TunnelStore store = TunnelStore.Load(_ => { });
             Language.SetLanguage(store.Settings.Language);
             string left = CleanUp(store, quiet);
-            if (args.Contains(DeleteDataArgument)) DeleteData(UserData.Folder);
+            if (args.Contains(DeleteDataArgument) && InstalledProgram.Owns(UserData.Folder)) DeleteData(UserData.Folder);
             if (left.Length > 0 && !quiet) QuestionDialog.ShowWarning(null, left);
             return 0;
         }
@@ -41,24 +41,31 @@ internal static class UninstallCleanup
     {
         InstalledProgram.KillLeftovers();
         string left = "";
-        bool shared = false;
-        if (WindowsStartup.ReadTask() is { } task && !InstalledProgram.Owns(task.Folder))
+        bool shared = false, zipInUse = false;
+        WindowsStartup.StartupTask? task = WindowsStartup.ReadTask();
+        if (task is { IsMine: false })
+        {
+            shared = true;
+            left = T($"Uruchamianie po zalogowaniu zostało, bo należy do konta {task.UserName}.", $"Starting after sign-in stays, because it belongs to the account {task.UserName}.");
+        }
+        else if (task != null && !IsOurs(task, UserData.Folder))
         {
             // A copy that starts with Windows is in use. After taking over its tunnels both lists have the same ones, so the service would seem to be ours.
-            shared = true;
+            shared = zipInUse = true;
             left = T($"Uruchamianie po zalogowaniu i usługa zostały, bo używa ich WG-Frog z folderu {task.Folder}.", $"Starting after sign-in and the service stay, because WG-Frog in {task.Folder} uses them.");
         }
         else WindowsStartup.Set(false, _ => { });
 
-        if (!shared && ServiceInstaller.IsInstalled)
+        if (!zipInUse && ServiceInstaller.IsInstalled)
         {
             Guid[] mine = [.. store.Tunnels.Where(t => t.BeforeSignIn).Select(t => t.Id)];
             string[]? foreign = ForeignTunnels(mine);
-            if (foreign is { Length: 0 } || foreign == null && mine.Length > 0 || !quiet && AskAboutService(foreign)) ServiceInstaller.Remove(_ => { });
+            string? oldCopy = DataTakeover.IsOldCopyThere(store.Settings.TakenOverFrom) ? store.Settings.TakenOverFrom : null;
+            if (foreign is { Length: 0 } && oldCopy == null || !quiet && AskAboutService(foreign, oldCopy)) ServiceInstaller.Remove(_ => { });
             else
             {
                 shared = true;
-                if (foreign != null) foreach (Guid id in mine) Task.Run(() => new ServiceClient().Remove(id)).GetAwaiter().GetResult();
+                if (foreign != null && oldCopy == null) foreach (Guid id in mine) Task.Run(() => new ServiceClient().Remove(id)).GetAwaiter().GetResult();
             }
         }
         if (!shared && AdapterInstaller.Find() != null)
@@ -74,8 +81,18 @@ internal static class UninstallCleanup
         return left;
     }
 
+    /// <summary>The task leads to the tunnels of the installed program, or to a folder that no longer exists.</summary>
+    internal static bool IsOurs(WindowsStartup.StartupTask task, string dataFolder) =>
+        task.IsMine && (!Directory.Exists(task.Folder) || WindowsStartup.IsSamePath(task.Folder, dataFolder) && InstalledProgram.Owns(dataFolder));
+
     /// <summary>Its tunnels may belong to a zip copy or to another person who uses this computer. Without the program they could still work, but nobody could change them.</summary>
-    private static bool AskAboutService(string[]? foreign) => QuestionDialog.Confirm(null, T("Usługa WG-Frog prowadzi tunele, których nie ma na Twojej liście", "The WG-Frog service runs tunnels that are not on your list") + (foreign == null ? "." : $": {string.Join(", ", foreign)}.")
+    /// <param name="oldCopy">The folder our tunnels came from. That copy has the same ones, so the service cannot tell whose they are.</param>
+    private static bool AskAboutService(string[]? foreign, string? oldCopy) => QuestionDialog.Confirm(null, (foreign switch
+        {
+            null => T("Usługa WG-Frog nie odpowiada, więc nie wiadomo, czyje tunele prowadzi.", "The WG-Frog service does not answer, so it is not known whose tunnels it runs."),
+            { Length: > 0 } => T("Usługa WG-Frog prowadzi tunele, których nie ma na Twojej liście", "The WG-Frog service runs tunnels that are not on your list") + $": {string.Join(", ", foreign)}.",
+            _ => T($"Usługa WG-Frog prowadzi tunele, które ma też WG-Frog w folderze {oldCopy}.", $"The WG-Frog service runs tunnels that WG-Frog in {oldCopy} has too."),
+        })
         + T("\n\nUsunąć ją razem z nimi? Wybierz „Anuluj”, jeśli używa ich inna kopia WG-Frog albo inna osoba.", "\n\nRemove it together with them? Choose “Cancel” if another copy of WG-Frog or another person uses them."), T("Usuń usługę", "Remove service"), true);
 
     /// <summary>Names of the tunnels in the service that this program does not have. Null = the service does not answer.</summary>

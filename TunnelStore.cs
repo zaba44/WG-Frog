@@ -128,6 +128,9 @@ public sealed class AppSettings
     /// <summary>The folder of the zip version the installed program got its tunnels from.</summary>
     [JsonPropertyName("takenOverFrom"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TakenOverFrom { get; set; }
 
+    /// <summary>The startup task has already been moved from that folder. If it leads there again, the user has turned it on in the old copy.</summary>
+    [JsonPropertyName("startupTakenOver"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool StartupTakenOver { get; set; }
+
     /// <summary>The new version the user has already been notified about.</summary>
     [JsonPropertyName("announcedVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AnnouncedVersion { get; set; }
 }

@@ -1,4 +1,5 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
+using System.ComponentModel;
 using System.Diagnostics;
 using FrogVXLAN.Processes;
 
@@ -23,7 +24,8 @@ internal static class InstalledProgram
     public static bool IsRunning => string.Equals(Environment.ProcessPath, FilePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// A start past the shortcut, for example from the taskbar: the libraries from the exe would come from a folder where any program of the user can write.
+    /// A start past the shortcut, for example from the taskbar. .NET has already read the user's environment variables by now, so the exe made for
+    /// the installer does not ask for administrator rights itself (see the project file). Only the launcher does, and it cleans those variables.
     /// </summary>
     public static bool RestartThroughLauncher(string[] args)
     {
@@ -37,7 +39,9 @@ internal static class InstalledProgram
 
     private static void Start(string[] args)
     {
-        using Process? p = Process.Start(new ProcessStartInfo(LauncherPath, args) { UseShellExecute = false, WorkingDirectory = Folder });
+        // Only the Windows shell can ask for consent. From a process that already has it, the launcher starts directly.
+        try { using Process? p = Process.Start(new ProcessStartInfo(LauncherPath, args) { UseShellExecute = !Environment.IsPrivilegedProcess, WorkingDirectory = Folder }); }
+        catch (Win32Exception e) when (e.NativeErrorCode == Program.Cancelled) { }
     }
 
     /// <summary>A folder with tunnels but without the program next to them belongs to the installed one.</summary>

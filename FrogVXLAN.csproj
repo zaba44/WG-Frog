@@ -53,6 +53,19 @@
     <InternalsVisibleTo Include="FrogVXLAN.Tests" />
   </ItemGroup>
 
+  <!--
+    The program for the installer (-p:ForInstaller=true) does not ask for administrator rights itself. .NET reads the user's environment variables
+    before any code of the program runs, so with those rights another program could make it load a foreign library. WG-Frog-start.exe asks instead,
+    and it passes on only clean variables. The constant makes the compiler notice the change of the manifest.
+  -->
+  <PropertyGroup Condition="'$(ForInstaller)' == 'true'">
+    <ApplicationManifest>obj\installer.manifest</ApplicationManifest>
+    <DefineConstants>$(DefineConstants);FOR_INSTALLER</DefineConstants>
+  </PropertyGroup>
+  <Target Name="InstallerManifest" BeforeTargets="PrepareForBuild" Condition="'$(ForInstaller)' == 'true'">
+    <WriteLinesToFile File="$(ApplicationManifest)" Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\app.manifest').Replace('requireAdministrator', 'asInvoker').Replace(';', '%3B'))" Overwrite="true" />
+  </Target>
+
   <!-- The drivers are separate files next to the exe (TAP: GPL v2), not a part of the program. -->
   <ItemGroup>
     <None Include="driver\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

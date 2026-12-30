@@ -39,19 +39,40 @@ public static class WindowsStartup
     private static readonly Lock SyncRoot = new();
 
     /// <param name="DataFolder">Null = a task from version 0.8.2 or older, which starts the program directly from the user's folder.</param>
-    internal sealed record StartupTask(string Program, string? DataFolder, bool IsEnabledAndElevated)
+    /// <param name="User">The SID of the account it starts for. There is one task on the computer, so it may belong to another person.</param>
+    internal sealed record StartupTask(string Program, string? DataFolder, bool IsEnabledAndElevated, string User)
     {
+        public bool IsMine => User == CurrentUser;
+
+        public string UserName
+        {
+            get
+            {
+                try { return new SecurityIdentifier(User).Translate(typeof(NTAccount)).Value; }
+                catch (Exception e) when (e is ArgumentException or SystemException) { return User; }
+            }
+        }
+
         /// <summary>The folder whose tunnels the program shows after sign-in.</summary>
         public string Folder => DataFolder ?? Path.GetDirectoryName(Program) ?? "";
     }
 
-    public static bool IsEnabled() => ReadTask() is { IsEnabledAndElevated: true };
+    private static string CurrentUser => WindowsIdentity.GetCurrent().User!.Value;
+
+    public static bool IsEnabled() => ReadTask() is { IsEnabledAndElevated: true, IsMine: true };
 
     public static void Set(bool enable, Action<string> log)
     {
         lock (SyncRoot)
         {
-            if (enable) Install(UserData.Folder, log); else Remove(log);
+            StartupTask? other = ReadTask() is { IsMine: false } z ? z : null;
+            if (!enable)
+            {
+                if (other == null) Remove(log);
+                return;
+            }
+            if (other != null) throw new InvalidOperationException(T($"WG-Frog uruchamia się już po zalogowaniu na konto {other.UserName}, a na jednym komputerze może to robić tylko jedno konto. Wyłącz to na tamtym koncie albo usuń zadanie „{Name}” w Harmonogramie zadań.", $"WG-Frog already starts after signing in to the account {other.UserName}, and only one account on a computer can use this. Turn it off on that account, or delete the task “{Name}” in Task Scheduler."));
+            Install(UserData.Folder, log);
         }
     }
 
@@ -82,6 +103,7 @@ public static class WindowsStartup
                 TakeOver(log);
                 return null;
             }
+            if (!z.IsMine) return null;   // its owner's program refreshes the copy; from here the task would move to this account
             bool moved = !Directory.Exists(z.DataFolder) || abandoned != null && IsSamePath(z.DataFolder, abandoned);
             if (ServiceInstaller.FileVersion(FilePath) >= ServiceInstaller.FileVersion(Environment.ProcessPath!) && !Directory.Exists(OldFolder) && File.Exists(LauncherPath) && !moved) return null;
             Install(moved ? UserData.Folder : z.DataFolder, log);
@@ -235,7 +257,10 @@ public static class WindowsStartup
         XElement[] all = [.. XDocument.Parse(xml).Descendants()];
         bool enabled = all.Any(x => x.Name.LocalName == "RunLevel" && x.Value.Trim() == "HighestAvailable")
             && !all.Any(x => x.Name.LocalName == "Enabled" && x.Parent?.Name.LocalName == "Settings" && x.Value.Trim() is "false" or "0");
-        return new(program.Trim('"'), i < 0 || !IsSamePath(program.Trim('"'), LauncherPath) ? null : arguments[(i + DataArgument.Length + 2)..].TrimEnd().TrimEnd('"'), enabled);
+        string user = all.FirstOrDefault(x => x.Name.LocalName == "UserId" && x.Parent?.Name.LocalName == "Principal")?.Value.Trim() ?? "";
+        try { if (!user.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)) user = new NTAccount(user).Translate(typeof(SecurityIdentifier)).Value; }
+        catch (Exception x) when (x is ArgumentException or SystemException) { /* an unknown account is not ours */ }
+        return new(program.Trim('"'), i < 0 || !IsSamePath(program.Trim('"'), LauncherPath) ? null : arguments[(i + DataArgument.Length + 2)..].TrimEnd().TrimEnd('"'), enabled, user);
     }
 
     /// <summary>
@@ -245,7 +270,7 @@ public static class WindowsStartup
     private static void Register(string data)
     {
         const int create = 2, dontAddPrincipalAce = 0x10, interactiveToken = 3;
-        string me = WindowsIdentity.GetCurrent().User!.Value;
+        string me = CurrentUser;
         dynamic folder = OpenScheduler();
         string? previous = ReadTask() is { } z ? (z.DataFolder == null || !z.IsEnabledAndElevated ? "" : BuildXml(me, LauncherPath, BuildArguments(z.DataFolder))) : null;
         if (previous != null) folder.DeleteTask(Name, 0);

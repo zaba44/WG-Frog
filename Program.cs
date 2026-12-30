@@ -18,6 +18,9 @@ internal static partial class Program
     /// <summary>Kept open until the program ends, see GenuineFiles.LockFile.</summary>
     private static FileStream? _exe;
 
+    /// <summary>The user did not agree in the Windows consent window (ERROR_CANCELLED).</summary>
+    internal const int Cancelled = 1223;
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -37,6 +40,12 @@ internal static partial class Program
         {
             if (InstalledProgram.RestartThroughLauncher(args)) return 0;
             UserData.SetFolder(InstalledProgram.DataFolder);
+        }
+        if (!Environment.IsPrivilegedProcess)   // a copy of the exe made for the installer, moved elsewhere
+        {
+            try { using Process? p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, args) { UseShellExecute = true, Verb = "runas" }); }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == Cancelled) { }
+            return 0;
         }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveError(e.ExceptionObject as Exception);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);

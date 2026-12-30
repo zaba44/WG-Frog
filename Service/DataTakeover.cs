@@ -14,7 +14,7 @@ internal static class DataTakeover
     {
         if (FileIn(TunnelStore.Folder) != null) return null;
         string? startup = null;
-        try { startup = WindowsStartup.ReadTask()?.Folder; }
+        try { startup = WindowsStartup.ReadTask() is { IsMine: true } task ? task.Folder : null; }
         catch (Exception e) when (e is COMException or UnauthorizedAccessException or System.Xml.XmlException) { /* the other places remain */ }
         return new[] { startup, ProgramRelocation.Target, ServiceInstaller.Folder }.FirstOrDefault(p => p is { Length: > 0 } && FileIn(p) != null);
     }
@@ -42,15 +42,36 @@ internal static class DataTakeover
         return store;
     }
 
+    private const string SetAside = ".empty";
+
+    /// <summary>The old folder still holds a program with tunnels, so somebody may be using it.</summary>
+    public static bool IsOldCopyThere(string? folder) => folder != null && !InstalledProgram.Owns(folder) && FileIn(folder) != null;
+
     /// <summary>Only for a list that is still empty here. The program must not be running with it.</summary>
     public static void Save(TunnelStore store, string source)
     {
         store.Settings.TakenOverFrom = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
         CreateDataFolder();
-        store.Save();
         string written = store.Vault != null ? TunnelStore.VaultPath : TunnelStore.NewPath;
-        // An empty list with a master password would be read before this one.
-        UserData.RunWithDataAccess(() => { foreach (string p in TunnelStore.CurrentNames.Select(p => Path.Combine(TunnelStore.Folder, p)).Where(p => p != written)) File.Delete(p); });
+        // An empty list with a master password would be read before this one, so it goes first and comes back if anything fails.
+        string[] empty = UserData.RunWithDataAccess(() => TunnelStore.CurrentNames.Select(p => Path.Combine(TunnelStore.Folder, p)).Where(p => p != written && File.Exists(p)).ToArray());
+        var moved = new List<string>();
+        try
+        {
+            foreach (string p in empty)
+            {
+                UserData.RunWithDataAccess(() => File.Move(p, p + SetAside, true));
+                moved.Add(p);
+            }
+            store.Save();
+        }
+        catch
+        {
+            foreach (string p in moved) UserData.RunWithDataAccess(() => File.Move(p + SetAside, p, true));
+            throw;
+        }
+        try { UserData.RunWithDataAccess(() => { foreach (string p in moved) File.Delete(p + SetAside); }); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the program does not read files with this name */ }
         MoveShortcut(source);
     }
 

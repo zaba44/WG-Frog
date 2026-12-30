@@ -81,6 +81,51 @@ public sealed class InstalledProgramTests : IDisposable
     }
 
     [Fact]
+    public void An_interrupted_takeover_keeps_what_was_here()
+    {
+        Directory.CreateDirectory(_new);
+        new TunnelStore().Reencrypt(Vault.CreateNew("haslo glowne 1", new SecurityRules(), false, 1000));
+        Write(_old, "WG-Frog-tunele.json", Create("Biuro"));
+        TunnelStore old = DataTakeover.Read(_old);
+        Directory.CreateDirectory(TunnelStore.NewPath);   // a folder with this name does not let the file be written
+        Assert.ThrowsAny<SystemException>(() => DataTakeover.Save(old, _old));
+        Assert.Equal(["WG-Frog-sejf.json"], Directory.GetFiles(_new).Select(Path.GetFileName));
+        Directory.Delete(TunnelStore.NewPath);
+        DataTakeover.Save(old, _old);
+        Assert.Equal("Biuro", Assert.Single(TunnelStore.Load(s => Assert.Fail(s)).Tunnels).Name);
+    }
+
+    [Fact]
+    public void Uninstalling_leaves_the_startup_of_others()
+    {
+        string me = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        Directory.CreateDirectory(_new);
+        Assert.True(IsOurs(me, _new));
+        Assert.True(IsOurs(System.Security.Principal.WindowsIdentity.GetCurrent().Name, _new));   // Windows may show the account by its name
+        Assert.True(IsOurs(me, Path.Combine(_root, "deleted")));
+        Assert.False(IsOurs(me, _old));
+        Assert.False(IsOurs("S-1-5-21-1-2-3-1001", _new));
+        Assert.False(IsOurs("S-1-5-21-1-2-3-1001", Path.Combine(_root, "deleted")));
+        Assert.False(IsOurs("no such account", _new));
+        File.WriteAllText(Path.Combine(_new, "WG-Frog.exe"), "");   // a zip copy unpacked to the folder with our tunnels
+        Assert.False(IsOurs(me, _new));
+
+        bool IsOurs(string user, string folder) => UninstallCleanup.IsOurs(WindowsStartup.ParseXml(WindowsStartup.BuildXml(user, WindowsStartup.LauncherPath, WindowsStartup.BuildArguments(folder)).Replace("UTF-16", "UTF-8"))!, _new);
+    }
+
+    [Fact]
+    public void An_old_copy_counts_as_used_only_with_program_and_tunnels()
+    {
+        Assert.False(DataTakeover.IsOldCopyThere(null));
+        File.WriteAllText(Path.Combine(_old, "WG-Frog.exe"), "");
+        Assert.False(DataTakeover.IsOldCopyThere(_old));
+        Write(_old, "WG-Frog-tunele.json", Create("Biuro"));
+        Assert.True(DataTakeover.IsOldCopyThere(_old));
+        File.Delete(Path.Combine(_old, "WG-Frog.exe"));
+        Assert.False(DataTakeover.IsOldCopyThere(_old));
+    }
+
+    [Fact]
     public void Refuses_a_folder_it_cannot_read()
     {
         Assert.Contains(_old, Assert.Throws<InvalidOperationException>(() => DataTakeover.Read(_old)).Message);

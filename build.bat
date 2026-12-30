@@ -88,7 +88,7 @@ goto done
 :installer
 if not exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" goto no_inno
 call :clean
-call :build win-x64 x64
+call :build win-x64 x64 output\installer-program "-p:ForInstaller=true"
 if errorlevel 1 goto failed
 "%ProgramFiles%\Inno Setup 7\ISCC.exe" /Qp Installer\setup.iss
 if errorlevel 1 goto failed
@@ -137,7 +137,9 @@ goto menu
 :build
 echo.
 echo [*] Building the standalone version %~2...
-dotnet publish FrogVXLAN.csproj -c Release -r %~1 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o output\standalone\%~2
+set "folder=%~3"
+if not defined folder set "folder=output\standalone\%~2"
+dotnet publish FrogVXLAN.csproj -c Release -r %~1 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none %4 -o "%folder%"
 if errorlevel 1 exit /b 1
 exit /b 0
 
