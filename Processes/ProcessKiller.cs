@@ -26,10 +26,10 @@ public static class ProcessKiller
     }
 
     /// <summary>
-    /// Other processes of this program: from the same file and from the other place the previous window may have run from (the program folder
-    /// or the copy started with Windows). Call when it is known that no other window is running.
+    /// Other processes of this program: from the same file and from the other places the previous window may have run from (the program folder,
+    /// the installed program or the copy started with Windows). Call when it is known that no other window is running.
     /// </summary>
-    public static List<int> Leftovers() => [.. FindProcesses(Environment.ProcessPath!), .. FindProcesses(WindowsStartup.IsRunningFromStartupCopy ? Path.Combine(UserData.Folder, "WG-Frog.exe") : WindowsStartup.FilePath)];
+    public static List<int> Leftovers() => [.. new[] { Environment.ProcessPath!, WindowsStartup.FilePath, InstalledProgram.FilePath, Path.Combine(UserData.Folder, "WG-Frog.exe") }.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(FindProcesses)];
 
     /// <summary>The service runs from its own file, so cleaning up after the window does not touch it.</summary>
     public static List<int> FindProcesses(string file)

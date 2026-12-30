@@ -21,9 +21,23 @@ Use the same tunnel in only one program and on one computer at a time. Two with 
 
 When a new version is out, the program shows a notification and a **New version** button above the list. It opens the releases page on GitHub with the description and the download. The program checks this once a day and downloads nothing by itself. You can turn this off in the settings.
 
-Click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay, and the copy started after sign-in updates itself. The `driver` folder must be next to the program. Up to version 0.8.3 it was called `sterownik`; that one works too, so replacing the exe file alone is enough.
+**Installed program:** click **Quit** and run the new installer. Your tunnels and settings stay, and the service and the copy started after sign-in update themselves when the program starts.
 
-The folder `C:\Program Files\WG-Frog` belongs to the service. If your program is there, it offers on start to copy itself together with your tunnels to `%LOCALAPPDATA%\Programs\WG-Frog` and puts a shortcut on the desktop. The old folder stays as it is. Put later versions into the new one: right-click the shortcut and choose **Open file location**.
+**Program from a .zip file:** click **Quit**, replace WG-Frog.exe in the program folder and start it. Your tunnels and settings stay, and the copy started after sign-in updates itself. The `driver` folder must be next to the program. Up to version 0.8.3 it was called `sterownik`; that one works too, so replacing the exe file alone is enough.
+
+The folder `C:\Program Files\WG-Frog` belongs to the service. If you have unpacked the program there, it offers on start to copy itself together with your tunnels to `%LOCALAPPDATA%\Programs\WG-Frog` and puts a shortcut on the desktop. The old folder stays as it is. Put later versions into the new one: right-click the shortcut and choose **Open file location**.
+
+### From a .zip file to the installer
+
+1. In the old program click **Quit**.
+2. Run the installer and start WG-Frog from the Start menu.
+3. The program finds the old folder and asks whether to copy the tunnels. If it does not find it, click **Tunnels from the zip version…** on the empty list and choose the folder with your previous WG-Frog.exe.
+
+The old folder stays unchanged as a backup. From now on start only the installed program: changes made in one are not visible in the other. When everything works, you can delete the old folder.
+
+### Uninstalling
+
+Remove WG-Frog in Windows Settings, **Apps**, **Installed apps**. This also removes the service, starting after sign-in, the FrogVXLAN adapter and the firewall rules. You will be asked about the tunnels, and they stay unless you choose to delete them.
 
 ## List and states
 
@@ -48,7 +62,7 @@ A coloured icon means some tunnel is working, grey means none, and an exclamatio
 
 In **Settings** turn on **Start after signing in to Windows**, and on the tunnel select **Connect at startup**. If you move the program folder, start the program once from the new location.
 
-Windows then starts the program without asking for permission, so it starts a protected copy from `C:\Program Files\WG-Frog-okno`, which other programs cannot replace. Tunnels, settings and the log stay in the program folder. After you turn this option off, the copy is removed, at the latest the next time you start the program from its own folder. Do that before you delete the folder.
+Windows then starts the program without asking for permission, so it starts a protected copy from `C:\Program Files\WG-Frog-okno`, which other programs cannot replace. Tunnels, settings and the log stay where they were. After you turn this option off, the copy is removed, at the latest the next time you start the program from its own folder. With the .zip version do that before you delete the folder; uninstalling does it for you.
 
 ## Before sign-in
 
@@ -59,7 +73,7 @@ Select **Before sign-in** on the tunnel. The program installs a Windows service 
 - The computer itself can read a copy of this tunnel's key, without your password or PIN. Only administrators can access it.
 - With **Quit** you choose whether to close only the program or stop the service too. A stopped service starts again with the program or the computer.
 - After you replace WG-Frog.exe, the service updates itself when the program first starts. Its tunnels disconnect for a few seconds.
-- The service disappears after you clear the option on the last tunnel or click **Remove service…** in Settings. Do this before deleting the program folder.
+- The service disappears after you clear the option on the last tunnel or click **Remove service…** in Settings. With the .zip version do this before deleting the program folder; uninstalling does it for you.
 
 ## Trusted networks
 
@@ -111,7 +125,7 @@ VXLAN carries a whole local network through the tunnel, including DHCP. You need
 
 The keys are encrypted for your Windows account. On another computer or after reinstalling Windows such tunnels cannot be read. There are two ways around this:
 
-- **Master password** (Settings, Security): copy the program folder to the new computer and enter the password once.
+- **Master password** (Settings, Security): copy the file WG-Frog-sejf.json to the new computer and enter the password once. The .zip version keeps it in the program folder, the installed one in `%LOCALAPPDATA%\WG-Frog`.
 - **Export…** below the list: saves tunnels to a password-protected .wgfrog file, or to a .zip with unencrypted .conf files.
 
 The password cannot be recovered. Without it you cannot open the tunnels on another computer or after reinstalling Windows.
@@ -131,7 +145,7 @@ After setting the password you can add a PIN and choose when the program asks fo
 - The task “WG-Frog - start z Windows” in Task Scheduler and the folder `C:\Program Files\WG-Frog-okno`, if you turn on starting after sign-in.
 - The WG-Frog service and a folder in Program Files, if a tunnel connects before sign-in.
 
-The files WG-Frog-tunele.json or WG-Frog-sejf.json and WG-Frog.log are created next to the program.
+The files WG-Frog-tunele.json or WG-Frog-sejf.json and WG-Frog.log are created next to the program. The installed program keeps them in `%LOCALAPPDATA%\WG-Frog`.
 
 A tunnel for all internet traffic (0.0.0.0/0, and ::/0 for IPv6) works, but after it disconnects the traffic takes the normal route. The program has no kill switch.
 

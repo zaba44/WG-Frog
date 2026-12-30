@@ -125,6 +125,9 @@ public sealed class AppSettings
     [JsonPropertyName("wiadomoZeSieChowa")] public bool HideHintShown { get; set; }
     [JsonPropertyName("skipUpdateCheck"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool SkipUpdateCheck { get; set; }
 
+    /// <summary>The folder of the zip version the installed program got its tunnels from.</summary>
+    [JsonPropertyName("takenOverFrom"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TakenOverFrom { get; set; }
+
     /// <summary>The new version the user has already been notified about.</summary>
     [JsonPropertyName("announcedVersion"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AnnouncedVersion { get; set; }
 }

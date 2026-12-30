@@ -59,8 +59,9 @@ public static class WindowsStartup
     /// On every start of the program from its folder: takes over the task from version 0.8.2, refreshes the copy after a program update
     /// and cleans it up when the task no longer exists.
     /// </summary>
+    /// <param name="abandoned">The folder this program took its tunnels from. A task that still leads there would show the old list after sign-in.</param>
     /// <returns>The folder of another copy of the program that the old, already removed task used to start. Null = nothing to ask about.</returns>
-    public static string? Renew(Action<string> log)
+    public static string? Renew(Action<string> log, string? abandoned = null)
     {
         lock (SyncRoot)
         {
@@ -81,7 +82,7 @@ public static class WindowsStartup
                 TakeOver(log);
                 return null;
             }
-            bool moved = !Directory.Exists(z.DataFolder);
+            bool moved = !Directory.Exists(z.DataFolder) || abandoned != null && IsSamePath(z.DataFolder, abandoned);
             if (ServiceInstaller.FileVersion(FilePath) >= ServiceInstaller.FileVersion(Environment.ProcessPath!) && !Directory.Exists(OldFolder) && File.Exists(LauncherPath) && !moved) return null;
             Install(moved ? UserData.Folder : z.DataFolder, log);
             return null;

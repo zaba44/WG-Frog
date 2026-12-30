@@ -42,10 +42,13 @@ internal sealed class TextLabel : Control, ISkippable
     {
         Size r = MeasureString(Text.Length == 0 ? " " : Text, F(_px, _weight));
         if (Ellipsis || available.Width <= 0 || r.Width <= available.Width && !Text.Contains('\n')) return r;
-        return TextRenderer.MeasureText(Text, F(_px, _weight), new Size(available.Width, int.MaxValue), WrappedText);
+        return TextRenderer.MeasureText(Text, F(_px, _weight), new Size(available.Width, int.MaxValue), Wrapped);
     }
 
-    protected override void OnPaint(PaintEventArgs e) => DrawString(e.Graphics, Text, F(_px, _weight), _color, ClientRectangle, Ellipsis ? SingleLine : WrappedText);
+    /// <summary>Breaks also a word longer than the line. A long path would otherwise be cut off together with the text below it.</summary>
+    private const TextFormatFlags Wrapped = WrappedText | TextFormatFlags.TextBoxControl;
+
+    protected override void OnPaint(PaintEventArgs e) => DrawString(e.Graphics, Text, F(_px, _weight), _color, ClientRectangle, Ellipsis ? SingleLine : Wrapped);
 }
 
 internal enum ButtonKind { Normal, Primary, Flat, Support, Filter }

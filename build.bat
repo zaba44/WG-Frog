@@ -18,7 +18,8 @@ echo    [3] Standalone x86           / Samodzielna x86
 echo    [4] Standalone arm64         / Samodzielna arm64
 echo    [5] All standalone           / Wszystkie samodzielne
 echo    [6] Everything               / Wszystko
-echo    [7] Tests                    / Testy
+echo    [7] Installer x64            / Instalator x64
+echo    [8] Tests                    / Testy
 echo    [0] Exit                     / Wyjscie
 echo.
 set "choice="
@@ -29,7 +30,8 @@ if "%choice%"=="3" goto b_x86
 if "%choice%"=="4" goto b_arm64
 if "%choice%"=="5" goto all_standalone
 if "%choice%"=="6" goto everything
-if "%choice%"=="7" goto tests
+if "%choice%"=="7" goto installer
+if "%choice%"=="8" goto tests
 if "%choice%"=="0" goto end
 goto menu
 
@@ -83,6 +85,15 @@ call :build win-arm64 arm64
 if errorlevel 1 goto failed
 goto done
 
+:installer
+if not exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" goto no_inno
+call :clean
+call :build win-x64 x64
+if errorlevel 1 goto failed
+"%ProgramFiles%\Inno Setup 7\ISCC.exe" /Qp Installer\setup.iss
+if errorlevel 1 goto failed
+goto done
+
 :tests
 call :clean
 echo.
@@ -114,6 +125,14 @@ echo Download it from https://dotnet.microsoft.com/download
 echo.
 pause
 goto end
+
+:no_inno
+echo.
+echo [ERROR] Inno Setup 7 not found / Nie znaleziono Inno Setup 7
+echo Download it from https://jrsoftware.org/isdl.php
+echo.
+pause
+goto menu
 
 :build
 echo.

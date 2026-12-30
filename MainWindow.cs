@@ -117,7 +117,7 @@ internal sealed partial class MainWindow : Form
     /// <summary>Runs beside connecting tunnels, because copying takes a few seconds.</summary>
     private async Task RenewStartup()
     {
-        if (await TryStartup(() => WindowsStartup.Renew(Log)) is not { } other) return;
+        if (await TryStartup(() => WindowsStartup.Renew(Log, _store.Settings.TakenOverFrom)) is not { } other) return;
         Log(T($"Po zalogowaniu Windows uruchamiał starszą kopię programu z {other} w sposób, który nie był bezpieczny. Usunięto to zadanie z Harmonogramu.", $"After sign-in Windows started an older copy of the program from {other} in a way that was not safe. That task was removed."));
         if (_stopping || IsLocked || !Visible) return;
         if (QuestionDialog.Confirm(this, T($"Po zalogowaniu Windows uruchamiał starszą kopię programu z folderu {other}. Tamten sposób nie był bezpieczny, więc został wyłączony.\n\nUruchamiać po zalogowaniu tę wersję, z tunelami z folderu {UserData.Folder}?", $"After sign-in Windows started an older copy of the program from {other}. That method was not safe, so it was turned off.\n\nStart this version after sign-in, with the tunnels from {UserData.Folder}?"), T("Uruchamiaj", "Start it")))
@@ -289,6 +289,23 @@ internal sealed partial class MainWindow : Form
     }
 
     public void Import() => Navigate(new ImportPage(PickFiles, files => TunnelImport.Read(files, _tunnels.Select(t => (t.Profile.Name, ReadConfig(t.Profile))), OpenBackup), AddImported, () => ShowHome()));
+
+    /// <summary>For an old folder the program did not find by itself. The list is empty here, so the program simply starts again with the new one.</summary>
+    async void IMainWindow.TakeOverFolder()
+    {
+        if (!AllowChanges() || _tunnels.Count > 0) return;
+        using var d = new FolderBrowserDialog { Description = T("Wskaż folder, w którym leży dotychczasowy WG-Frog.exe", "Choose the folder with your previous WG-Frog.exe"), UseDescriptionForTitle = true, ShowNewFolderButton = false };
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            TunnelStore old = DataTakeover.Read(d.SelectedPath);
+            await Quit(false);
+            if (!_stopping) return;
+            try { DataTakeover.Save(old, d.SelectedPath); }
+            finally { InstalledProgram.Restart(); }
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { QuestionDialog.ShowWarning(null, e.Message); }
+    }
 
     private static string? ReadConfig(TunnelProfile p)
     {

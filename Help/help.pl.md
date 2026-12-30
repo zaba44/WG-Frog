@@ -21,9 +21,23 @@ Ten sam tunel włączaj tylko w jednym programie i na jednym komputerze naraz. D
 
 Gdy wyjdzie nowa wersja, program pokaże powiadomienie i przycisk **Nowa wersja** nad listą. Otwiera on stronę wydań na GitHubie z opisem zmian i plikiem do pobrania. Program sprawdza to raz dziennie i sam niczego nie pobiera. Możesz to wyłączyć w ustawieniach.
 
-Kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają, a kopia uruchamiana po zalogowaniu odświeża się sama. Folder `driver` musi leżeć obok programu. Do wersji 0.8.3 nazywał się `sterownik` i ten też działa, więc wystarczy podmienić sam plik exe.
+**Program z instalatora:** kliknij **Zakończ** i uruchom nowy instalator. Tunele i ustawienia zostają, a usługa i kopia uruchamiana po zalogowaniu odświeżą się same, gdy program się włączy.
 
-Folder `C:\Program Files\WG-Frog` należy do usługi. Jeśli masz tam program, po uruchomieniu zaproponuje on skopiowanie siebie razem z tunelami do `%LOCALAPPDATA%\Programs\WG-Frog` i zrobi skrót na pulpicie. Stary folder zostaje bez zmian. Kolejne wersje wgrywaj już do nowego: kliknij skrót prawym przyciskiem i wybierz **Otwórz lokalizację pliku**.
+**Program z pliku .zip:** kliknij **Zakończ**, podmień plik WG-Frog.exe w folderze programu i uruchom go. Tunele i ustawienia zostają, a kopia uruchamiana po zalogowaniu odświeża się sama. Folder `driver` musi leżeć obok programu. Do wersji 0.8.3 nazywał się `sterownik` i ten też działa, więc wystarczy podmienić sam plik exe.
+
+Folder `C:\Program Files\WG-Frog` należy do usługi. Jeśli masz tam rozpakowany program, po uruchomieniu zaproponuje on skopiowanie siebie razem z tunelami do `%LOCALAPPDATA%\Programs\WG-Frog` i zrobi skrót na pulpicie. Stary folder zostaje bez zmian. Kolejne wersje wgrywaj już do nowego: kliknij skrót prawym przyciskiem i wybierz **Otwórz lokalizację pliku**.
+
+### Z pliku .zip na instalator
+
+1. W dotychczasowym programie kliknij **Zakończ**.
+2. Uruchom instalator, a potem WG-Frog z menu Start.
+3. Program znajdzie stary folder i zapyta, czy skopiować tunele. Jeśli go nie znajdzie, kliknij na pustej liście **Tunele z wersji zip…** i wskaż folder z dotychczasowym WG-Frog.exe.
+
+Stary folder zostaje bez zmian jako kopia zapasowa. Od tej pory włączaj już tylko zainstalowany program, bo zmian z jednego nie widać w drugim. Gdy wszystko działa, stary folder możesz usunąć.
+
+### Odinstalowanie
+
+Usuń WG-Frog w Ustawieniach Windows: **Aplikacje**, **Zainstalowane aplikacje**. Zniknie też usługa, start po zalogowaniu, karta FrogVXLAN i reguły zapory. O tunele program zapyta i zostawi je, jeśli nie każesz ich usunąć.
 
 ## Lista i stany
 
@@ -48,7 +62,7 @@ Kolorowa ikona znaczy, że jakiś tunel pracuje, szara, że żaden, a wykrzyknik
 
 W **Ustawieniach** włącz **Uruchamiaj po zalogowaniu do Windows**, a przy tunelu zaznacz **Łącz przy starcie**. Jeśli przeniesiesz folder programu, uruchom go raz z nowego miejsca.
 
-Windows uruchamia wtedy program bez pytania o zgodę, dlatego startuje chroniona kopia z `C:\Program Files\WG-Frog-okno`, której inne programy nie mogą podmienić. Tunele, ustawienia i dziennik zostają w folderze programu. Po wyłączeniu tej opcji kopia znika, najpóźniej gdy następnym razem sam uruchomisz program z jego folderu. Zrób to, zanim go skasujesz.
+Windows uruchamia wtedy program bez pytania o zgodę, dlatego startuje chroniona kopia z `C:\Program Files\WG-Frog-okno`, której inne programy nie mogą podmienić. Tunele, ustawienia i dziennik zostają tam, gdzie były. Po wyłączeniu tej opcji kopia znika, najpóźniej gdy następnym razem sam uruchomisz program z jego folderu. W wersji z pliku .zip zrób to, zanim skasujesz folder. Odinstalowanie zrobi to za Ciebie.
 
 ## Przed zalogowaniem
 
@@ -59,7 +73,7 @@ Zaznacz przy tunelu **Przed zalogowaniem**. Program założy usługę Windows, k
 - Kopię klucza takiego tunelu odczyta sam komputer, bez Twojego hasła i PIN-u. Dostęp do niej mają tylko administratorzy.
 - Przy **Zakończ** wybierasz, czy zamknąć tylko program, czy zatrzymać też usługę. Zatrzymana rusza znowu z programem albo z komputerem.
 - Po podmianie WG-Frog.exe usługa zaktualizuje się sama przy pierwszym uruchomieniu programu. Jej tunele rozłączą się wtedy na kilka sekund.
-- Usługa znika po odznaczeniu ostatniego tunelu albo po kliknięciu **Usuń usługę…** w Ustawieniach. Zrób to, zanim skasujesz folder programu.
+- Usługa znika po odznaczeniu ostatniego tunelu albo po kliknięciu **Usuń usługę…** w Ustawieniach. W wersji z pliku .zip zrób to, zanim skasujesz folder programu. Odinstalowanie zrobi to za Ciebie.
 
 ## Zaufane sieci
 
@@ -111,7 +125,7 @@ VXLAN przenosi przez tunel całą sieć lokalną, razem z DHCP. Potrzebny jest r
 
 Klucze są zaszyfrowane dla Twojego konta Windows. Na innym komputerze albo po ponownej instalacji Windows takich tuneli nie da się odczytać. Są na to dwa sposoby:
 
-- **Hasło główne** (Ustawienia, Zabezpieczenia): na nowy komputer kopiujesz folder programu i raz podajesz hasło.
+- **Hasło główne** (Ustawienia, Zabezpieczenia): na nowy komputer kopiujesz plik WG-Frog-sejf.json i raz podajesz hasło. Wersja z pliku .zip trzyma go w folderze programu, a zainstalowana w `%LOCALAPPDATA%\WG-Frog`.
 - **Eksport…** pod listą: zapisuje tunele do pliku .wgfrog z hasłem albo do .zip z plikami .conf bez szyfrowania.
 
 Hasła nie da się odzyskać. Bez niego nie otworzysz tuneli na innym komputerze ani po ponownej instalacji Windows.
@@ -131,7 +145,7 @@ Po ustawieniu hasła możesz dodać PIN i wybrać, kiedy program ma o niego pyta
 - Zadanie „WG-Frog - start z Windows” w Harmonogramie i folder `C:\Program Files\WG-Frog-okno`, jeśli włączysz start po zalogowaniu.
 - Usługa WG-Frog i folder w Program Files, jeśli jakiś tunel łączy się przed zalogowaniem.
 
-Obok programu powstają pliki WG-Frog-tunele.json albo WG-Frog-sejf.json oraz WG-Frog.log.
+Obok programu powstają pliki WG-Frog-tunele.json albo WG-Frog-sejf.json oraz WG-Frog.log. Zainstalowany program trzyma je w `%LOCALAPPDATA%\WG-Frog`.
 
 Tunel z całym internetem (0.0.0.0/0, a dla IPv6 także ::/0) działa, ale po jego rozłączeniu ruch idzie zwykłą drogą. Program nie ma blokady takiego ruchu.
 

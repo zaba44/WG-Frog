@@ -106,6 +106,7 @@ internal interface IMainWindow
     void Toggle(TunnelProcess t);
     void Add();
     void Import();
+    void TakeOverFolder();
     void Export();
     void SaveConf(TunnelProcess t);
     void CopyConfig(TunnelProcess t);

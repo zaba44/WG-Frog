@@ -33,6 +33,11 @@ internal static partial class Program
             return 0;
         }
 
+        if (InstalledProgram.IsRunning)
+        {
+            if (InstalledProgram.RestartThroughLauncher(args)) return 0;
+            UserData.SetFolder(InstalledProgram.DataFolder);
+        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveError(e.ExceptionObject as Exception);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         ApplicationConfiguration.Initialize();
@@ -43,13 +48,14 @@ internal static partial class Program
             LeaveServiceFolder();
             return 0;
         }
+        if (args.Contains(UninstallCleanup.Argument)) return UninstallCleanup.Run(args);
         if (WindowsStartup.IsRunningFromStartupCopy && !SetUserData(args)) return 0;
         TrayIcon.AllowTaskbarMessage();
         bool withWindows = args.Contains(WindowsStartup.Argument);
 
         // Two windows would fight over the same adapters and ports. The name comes from version 0.2, so as not to start beside it.
         using var single = new Mutex(false, @"Global\FrogVXLAN");
-        if (!TryAcquire(single, 0))
+        if (!TryAcquire(single, args.Contains(InstalledProgram.RestartArgument) ? 20_000 : 0))
         {
             if (withWindows) return 0;
             if (OlderCopy() is { } old)
@@ -61,8 +67,24 @@ internal static partial class Program
         }
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-pokaz");
         _aliveSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\WG-Frog-jestem");
+        if (InstalledProgram.IsRunning) TakeOverTunnels();
         Application.Run(new MainWindow([.. args.SkipWhile(a => a is not ("--polacz" or "--connect")).Skip(1)], withWindows));
         return 0;
+    }
+
+    /// <summary>The installed program starts with an empty list, although the tunnels may be in the folder of the zip version.</summary>
+    private static void TakeOverTunnels()
+    {
+        try
+        {
+            DataTakeover.CreateDataFolder();
+            if (DataTakeover.FindOldFolder() is not { } old) return;
+            int choice = QuestionDialog.Ask(null, T($"Masz już tunele WG-Frog w folderze {old}.\n\nSkopiować je do zainstalowanego programu? Stary folder zostanie bez zmian jako kopia zapasowa. Późniejsze zmiany będą już tylko tutaj.", $"You already have WG-Frog tunnels in {old}.\n\nCopy them to the installed program? The old folder stays unchanged as a backup. Later changes will be made only here."), false,
+                T("Zacznij od pustej listy", "Start with an empty list"), T("Skopiuj tunele", "Copy the tunnels"));
+            if (choice == 1) DataTakeover.Save(DataTakeover.Read(old), old);
+            else if (choice == 0) new TunnelStore().Save();   // the question will not come back
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { QuestionDialog.ShowWarning(null, e.Message); }
     }
 
     /// <summary>
@@ -150,7 +172,7 @@ internal static partial class Program
         }) { IsBackground = true, Name = "Calls" }.Start();
     }
 
-    private static bool TryAcquire(Mutex m, int wait)
+    internal static bool TryAcquire(Mutex m, int wait)
     {
         try { return m.WaitOne(wait); }
         catch (AbandonedMutexException) { return true; }   // the previous window was killed

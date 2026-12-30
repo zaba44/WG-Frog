@@ -1,6 +1,7 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using FrogVXLAN.Ui;
 using FrogVXLAN.Processes;
+using FrogVXLAN.Service;
 using static FrogVXLAN.Ui.Look;
 
 namespace FrogVXLAN.Views;
@@ -35,9 +36,10 @@ internal sealed class EmptyPage : Page
     public EmptyPage(IMainWindow window)
     {
         _window = window;
+        ActionButton[] takeover = InstalledProgram.IsRunning ? [new ActionButton(T("Tunele z wersji zip…", "Tunnels from the zip version…"), window.TakeOverFolder)] : [];
         _center = new StackLayout(new Picture(), new CenteredLayout(new TextLabel(T("Dodaj pierwszy tunel", "Add your first tunnel"), 26, 2)),
             new CenteredLayout(new TextLabel(T("Wklej konfigurację albo zaimportuj tunele z aplikacji WireGuard.", "Paste a configuration or import tunnels from the WireGuard app."), 14, 0, Muted)),
-            new CenteredLayout(new RowLayout(new ActionButton(T("Dodaj", "Add"), window.Add, ButtonKind.Primary, Glyph.Plus), new ActionButton("Import…", window.Import)))) { Gap = 14 };
+            new CenteredLayout(new RowLayout([new ActionButton(T("Dodaj", "Add"), window.Add, ButtonKind.Primary, Glyph.Plus), new ActionButton("Import…", window.Import), .. takeover]))) { Gap = 14 };
         Controls.Add(_center);
     }
 

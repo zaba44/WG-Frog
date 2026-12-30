@@ -1,8 +1,9 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 //
-// Starts WG-Frog.exe from the same folder, with the full rights passed on by Task Scheduler.
+// Starts WG-Frog.exe from the same folder with administrator rights: after sign-in Task Scheduler passes them on without a prompt, and
+// the shortcuts of the installed program lead here too, so there Windows asks for consent.
 //
-// The task gets the environment variables of the account, and any of the user's programs can change those. Before the program's own code
+// This process gets the environment variables of the account, and any of the user's programs can change those. Before the program's own code
 // runs, .NET reads from them which library to load (profiler, startup hooks) and where to unpack its own. So the program gets an environment
 // built from scratch: the computer's variables, which only an administrator can change, and a few that describe the account. This file is not
 // written in .NET, so it does not read those variables itself.
@@ -113,7 +114,8 @@ int WINAPI wWinMain(_In_ HINSTANCE h, _In_opt_ HINSTANCE hp, _In_ LPWSTR w, _In_
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(program, command, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, environment, folder, &si, &pi)) return (int)GetLastError();
     DWORD code = 0;
-    if (wcscmp(rest, L"--proba") == 0)   // this is how the program tests a new copy before it changes the task
+    if (wcsncmp(rest, L"--uninstall-cleanup", 19) == 0) { WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &code); }   // the uninstaller needs the result
+    else if (wcscmp(rest, L"--proba") == 0)   // this is how the program tests a new copy before it changes the task
     {
         if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) { TerminateProcess(pi.hProcess, 1); code = 1; }
         else GetExitCodeProcess(pi.hProcess, &code);

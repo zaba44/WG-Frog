@@ -24,8 +24,11 @@ It can also add a Layer 2 (L2) VXLAN bridge to MikroTik RouterOS 7 over a WireGu
 
 ## Install
 
-1. Download the .zip file from [Releases](https://github.com/zaba44/WG-Frog/releases) and unpack it to a permanent folder, for example `C:\Tools\WG-Frog`. Do not use a folder in `C:\Program Files`: the program keeps its own copies there for the service and for starting after sign-in. Started from `C:\Program Files\WG-Frog`, it offers to copy itself and your tunnels to `%LOCALAPPDATA%\Programs\WG-Frog`.
-2. Start `WG-Frog.exe`. The `driver` folder must stay next to it.
+Download `WG-Frog-Setup-…-x64.exe` from [Releases](https://github.com/zaba44/WG-Frog/releases) and run it. It adds WG-Frog to the Start menu, and you can remove it later in Windows Settings like any other program. Tunnels stay in `%LOCALAPPDATA%\WG-Frog`, also after an update.
+
+If you have used the .zip version, the installed program offers to copy the tunnels from the old folder.
+
+**Without installing:** unpack the .zip file to a permanent folder outside `C:\Program Files`, for example `C:\Tools\WG-Frog`, and start `WG-Frog.exe`. The `driver` folder must stay next to it. This version keeps your tunnels in the same folder.
 
 The program needs administrator rights, because it creates network adapters. It is not code-signed, so Windows will show “Unknown publisher” and SmartScreen may warn you. You can compare the file's SHA-256 checksum with the one on the release page.
 
@@ -46,7 +49,7 @@ Both components are in the `driver` folder, with their sources and licenses desc
 ## Good to know
 
 - There is no kill switch: when a tunnel for all traffic disconnects, traffic takes the normal route.
-- The program runs with administrator rights from the folder you put it in. Any program that can change files in that folder, including other programs on your account, could gain those rights. Do not keep it in a shared folder. Windows asks for permission when you start it manually. The service and the start after sign-in, which run without asking, use copies in protected folders.
+- The installed program is in a protected folder. The .zip version runs with administrator rights from the folder you put it in. Any program that can change files in that folder, including other programs on your account, could gain those rights. Do not keep it in a shared folder. Windows asks for permission when you start it manually. The service and the start after sign-in, which run without asking, use copies in protected folders.
 - The program has no telemetry. Once a day it asks GitHub for the list of releases to tell you about a new version. It sends nothing about you or your tunnels and downloads nothing; GitHub sees only your IP address, as with any visit. You can turn this off in the settings.
 - Logs and the list of tunnel names are plain text. Remove private names and addresses before you attach a log to an issue.
 - Report security problems privately through **Security → Report a vulnerability** on GitHub, not in a public issue.
@@ -82,6 +85,8 @@ You need the .NET 10 SDK on Windows.
 dotnet publish FrogVXLAN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o output/standalone/x64
 dotnet test Tests/FrogVXLAN.Tests.csproj
 ```
+
+`build.bat` does the same from a menu. It can also make the installer from `Installer/setup.iss`, which needs [Inno Setup 7](https://jrsoftware.org/isdl.php).
 
 `Autostart/WG-Frog-start.exe` is a small C launcher built from `Autostart/start.c`. Rebuild it with `Autostart/build.bat` (needs Visual Studio Build Tools with C++) only if you change it.
 

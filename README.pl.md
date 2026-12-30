@@ -24,8 +24,11 @@ Potrafi też dołączyć do tunelu WireGuard most warstwy 2 (L2) przez VXLAN do 
 
 ## Instalacja
 
-1. Pobierz plik .zip z [Releases](https://github.com/zaba44/WG-Frog/releases) i rozpakuj go do stałego folderu, na przykład `C:\Narzedzia\WG-Frog`. Nie wybieraj folderu w `C:\Program Files`. Program trzyma tam własne kopie dla usługi i startu po zalogowaniu. Uruchomiony z `C:\Program Files\WG-Frog` zaproponuje skopiowanie siebie i Twoich tuneli do `%LOCALAPPDATA%\Programs\WG-Frog`.
-2. Uruchom `WG-Frog.exe`. Folder `driver` musi zostać obok niego.
+Pobierz `WG-Frog-Setup-…-x64.exe` z [Releases](https://github.com/zaba44/WG-Frog/releases) i uruchom. WG-Frog pojawi się w menu Start, a usuniesz go w Ustawieniach Windows, jak każdy inny program. Tunele leżą w `%LOCALAPPDATA%\WG-Frog` i zostają po aktualizacji.
+
+Jeśli masz już wersję z pliku .zip, zainstalowany program zaproponuje skopiowanie tuneli ze starego folderu.
+
+**Bez instalowania:** rozpakuj plik .zip do stałego folderu poza `C:\Program Files`, na przykład `C:\Narzedzia\WG-Frog`, i uruchom `WG-Frog.exe`. Folder `driver` musi zostać obok niego. Ta wersja trzyma tunele w tym samym folderze.
 
 Program wymaga uprawnień administratora, bo zakłada karty sieciowe. Nie ma podpisu cyfrowego, więc Windows pokaże „Nieznany wydawca”, a SmartScreen może ostrzec. Sumę kontrolną SHA-256 pliku porównasz z tą na stronie wydania.
 
@@ -46,7 +49,7 @@ Oba składniki są w folderze `driver`, a ich źródła i licencje opisuje [NOTI
 ## Warto wiedzieć
 
 - Nie ma blokady ruchu poza tunelem: gdy tunel z całym internetem się rozłączy, ruch idzie zwykłą drogą.
-- Program działa z prawami administratora z folderu, do którego go rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Przy ręcznym uruchomieniu Windows pyta o zgodę. Usługa i start po zalogowaniu, które działają bez pytania, używają kopii z folderu chronionego.
+- Program z instalatora leży w chronionym folderze. Wersja z pliku .zip działa z prawami administratora z folderu, do którego ją rozpakujesz. Każdy program, który może zmieniać w nim pliki, także inny program na Twoim koncie, mógłby przejąć te prawa. Nie trzymaj go w folderze wspólnym. Przy ręcznym uruchomieniu Windows pyta o zgodę. Usługa i start po zalogowaniu, które działają bez pytania, używają kopii z folderu chronionego.
 - Program nie wysyła żadnych statystyk. Raz dziennie pyta GitHuba o listę wydań, żeby dać znać o nowej wersji. Nie wysyła niczego o Tobie ani o tunelach i niczego nie pobiera; GitHub widzi tylko Twój adres IP, jak przy każdych odwiedzinach. Możesz to wyłączyć w ustawieniach.
 - Dziennik i lista nazw tuneli są otwartym tekstem. Zanim dołączysz dziennik do zgłoszenia, usuń z niego prywatne nazwy i adresy.
 - Problemy z bezpieczeństwem zgłaszaj prywatnie przez **Security → Report a vulnerability** na GitHubie, a nie w publicznym zgłoszeniu.
