@@ -30,7 +30,7 @@ Folder `C:\Program Files\WG-Frog` należy do usługi. Jeśli masz tam program, p
 - **Połączony**: serwer odpowiedział w ciągu ostatnich 3 minut.
 - **Łączę…**: karta jest gotowa, program czeka na pierwszą odpowiedź.
 - **Bezczynny**: nic nie płynie, więc nie wiadomo, czy serwer odpowiada. Okaże się to przy pierwszym ruchu.
-- **Serwer nie odpowiada**: dane wychodzą, a od ponad 20 sekund nic nie wraca. Sprawdź internet, adres serwera i klucze. Program co chwilę próbuje obudzić serwer i sam zauważy jego powrót. Gdy tunel ma kilka serwerów, zobaczysz, który milczy.
+- **Serwer nie odpowiada**: dane wychodzą, a od ponad 20 sekund nic nie wraca. Sprawdź internet, adres serwera i klucze. Program co chwilę próbuje obudzić serwer i sam zauważy jego powrót. Gdy tunel ma kilka serwerów, zobaczysz, który milczy. Serwer, którego nazwy nie da się odczytać, nie blokuje pozostałych: program dołączy go sam, gdy nazwa zacznie działać.
 - **Sieci się pokrywają**: tunel działa, ale te same adresy ma też inne połączenie. Pomoże przycisk **Rozwiąż**.
 - **Zawiesił się, łączę ponownie**: program sam kończy ten tunel i łączy go od nowa.
 

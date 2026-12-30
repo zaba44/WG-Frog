@@ -30,7 +30,7 @@ The folder `C:\Program Files\WG-Frog` belongs to the service. If your program is
 - **Connected**: the server replied within the last 3 minutes.
 - **Connecting…**: the adapter is ready and the program is waiting for the first reply.
 - **Idle**: nothing is being sent, so it is unknown whether the server responds. The first traffic will show.
-- **Server not responding**: data goes out, but nothing has come back for over 20 seconds. Check the internet connection, server address and keys. The program keeps trying to wake the server and notices by itself when it is back. If the tunnel has several servers, you will see which one is silent.
+- **Server not responding**: data goes out, but nothing has come back for over 20 seconds. Check the internet connection, server address and keys. The program keeps trying to wake the server and notices by itself when it is back. If the tunnel has several servers, you will see which one is silent. A server whose name cannot be resolved does not block the others: the program adds it by itself when the name starts working.
 - **Networks overlap**: the tunnel works, but another connection has the same addresses. Click **Resolve**.
 - **Hung, reconnecting**: the program ends this tunnel and connects it again by itself.
 

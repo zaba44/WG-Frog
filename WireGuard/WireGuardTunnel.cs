@@ -16,6 +16,7 @@ public sealed class WireGuardTunnel : IDisposable
     private readonly Action<string> _log;
     private readonly WireGuardNt _adapter;
     private readonly IPEndPoint?[] _addresses;
+    private readonly long _startedAt = Environment.TickCount64;
     private long _nextCheck;
     private int _resolving;
     private readonly List<Peer> _wokenPeers;
@@ -57,9 +58,11 @@ public sealed class WireGuardTunnel : IDisposable
         _cfg = cfg;
         _log = log;
         foreach (string u in cfg.Notes) log(u);
-        _addresses = [.. cfg.Peers.Select(w => w.Host.Length == 0 ? null : ResolveAddress(w, 5))];
+        _addresses = ResolveAddresses(cfg.Peers, w => TakesOverInternet(w, routes), ResolveAddress);
+        foreach (Peer w in cfg.Peers.Where((w, i) => w.Host.Length > 0 && _addresses[i] == null))
+            log(T($"UWAGA: nie udało się znaleźć adresu serwera {w.Host}. Łączę się z pozostałymi, a ten dołączę, gdy jego nazwa zacznie działać.", $"WARNING: could not find the address of the server {w.Host}. Connecting to the others; this one will join when its name starts working."));
 
-        _wokenPeers = [.. cfg.Peers.Where((w, i) => w.Keepalive == 0 && _addresses[i] != null)];
+        _wokenPeers = [.. cfg.Peers.Where(w => w.Keepalive == 0 && w.Host.Length > 0)];
 
         int version = WireGuardNt.RunningVersion();
         if (version != 0 && version != WireGuardNt.DriverVersion)
@@ -97,23 +100,55 @@ public sealed class WireGuardTunnel : IDisposable
         return 1500;
     }
 
-    private static IPEndPoint ResolveAddress(Peer w, int attempts)
+    private static IPEndPoint ResolveAddress(Peer w)
     {
-        for (int i = 1; ; i++)
+        try
         {
-            try
-            {
-                if (IPAddress.TryParse(w.Host, out IPAddress? known)) return new IPEndPoint(known, w.Port);
-                IPAddress[] a = Dns.GetHostAddresses(w.Host);
-                return new IPEndPoint(a.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork) ?? a[0], w.Port);
-            }
-            catch (Exception e) when (e is SocketException or IndexOutOfRangeException)
-            {
-                if (i >= attempts) throw new InvalidOperationException(T($"Nie udało się znaleźć adresu serwera {w.Host}. Sprawdź internet i DNS.", $"Could not find the address of the server {w.Host}. Check the internet connection and DNS."), e);
-                Thread.Sleep(1500);
-            }
+            if (IPAddress.TryParse(w.Host, out IPAddress? known)) return new IPEndPoint(known, w.Port);
+            IPAddress[] a = Dns.GetHostAddresses(w.Host);
+            return new IPEndPoint(a.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork) ?? a[0], w.Port);
+        }
+        catch (Exception e) when (e is SocketException or IndexOutOfRangeException)
+        {
+            throw new InvalidOperationException(T($"Nie udało się znaleźć adresu serwera {w.Host}. Sprawdź internet i DNS.", $"Could not find the address of the server {w.Host}. Check the internet connection and DNS."), e);
         }
     }
+
+    /// <summary>
+    /// Addresses of all servers. A name that cannot be resolved gives null, and WatchAddresses adds that server later.
+    /// Without any address there is nothing to connect to, so that is an error, and so is a missing server that the tunnel cannot start without.
+    /// </summary>
+    /// <param name="required">Peers whose address must be known from the start.</param>
+    internal static IPEndPoint?[] ResolveAddresses(IReadOnlyList<Peer> peers, Func<Peer, bool> required, Func<Peer, IPEndPoint> resolve, int pause = 1500)
+    {
+        var found = new IPEndPoint?[peers.Count];
+        var errors = new InvalidOperationException?[peers.Count];
+        for (int attempt = 1; ; attempt++)
+        {
+            // At the same time, so that one dead name does not add its waiting time to the others.
+            int[] missing = [.. Enumerable.Range(0, peers.Count).Where(i => peers[i].Host.Length > 0 && found[i] == null)];
+            Task.WhenAll(missing.Select(i => Task.Run(() =>
+            {
+                try { found[i] = resolve(peers[i]); }
+                catch (InvalidOperationException e) { errors[i] = e; }
+            }))).GetAwaiter().GetResult();
+            missing = [.. missing.Where(i => found[i] == null)];
+            if (missing.Length == 0) return found;
+
+            bool canStart = found.Any(x => x != null) && !missing.Any(i => required(peers[i]));
+            if (canStart && attempt >= 2) return found;
+            if (attempt >= 5) throw errors[missing.FirstOrDefault(i => required(peers[i]), missing[0])]!;
+            Thread.Sleep(pause);
+        }
+    }
+
+    /// <summary>
+    /// A server that takes over almost all traffic. Routes to it without its address would cut off the internet,
+    /// and with it the DNS needed to find that address. "Everything except private networks" lists start with 0.0.0.0/5.
+    /// </summary>
+    internal static bool TakesOverInternet(Peer w, IReadOnlyCollection<IPNetwork> routes) => w.AllowedIPs.Any(IsWide) && routes.Any(IsWide);
+
+    private static bool IsWide(IPNetwork n) => n.PrefixLength <= (n.BaseAddress.AddressFamily == AddressFamily.InterNetwork ? 7 : 3);
 
     public List<PeerStatus> ReadStatus()
     {
@@ -141,15 +176,19 @@ public sealed class WireGuardTunnel : IDisposable
         }
     }
 
-    /// <summary>The server that has not replied for the longest time. A peer without an Endpoint connects when it wants to, so its silence is not an error.</summary>
+    /// <summary>The server that has not replied for the longest time, or whose name still cannot be resolved. A peer without an Endpoint connects when it wants to, so its silence is not an error.</summary>
     /// <returns>AnotherPeerReplies = at least one other peer has a recent handshake and is not silent.</returns>
     public (string Server, long Seconds, bool AnotherPeerReplies)? FindSilentPeer(List<PeerStatus> state)
     {
-        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentSeconds(x.Key))).ToList();
+        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentSeconds(x.Key) ?? SecondsWithoutAddress(x.Peer))).ToList();
         if (w.Where(x => x.SilentFor != null).OrderByDescending(x => x.SilentFor).FirstOrDefault() is not { SilentFor: { } seconds } worst) return null;
         bool others = state.Any(s => s.LastHandshakeUtc is { } u && DateTime.UtcNow - u < TimeSpan.FromSeconds(180) && _liveness.SilentSeconds(s.Key) == null);
         return (worst.Peer.Host.Contains(':') ? $"[{worst.Peer.Host}]:{worst.Peer.Port}" : $"{worst.Peer.Host}:{worst.Peer.Port}", seconds, others);
     }
+
+    /// <summary>The first repeated query goes out after 20 s, so an earlier warning would be premature.</summary>
+    private long? SecondsWithoutAddress(Peer w) =>
+        _addresses[_cfg.Peers.IndexOf(w)] == null && (Environment.TickCount64 - _startedAt) / 1000 is >= 30 and var s ? s : null;
 
     /// <summary>
     /// When handshakes stop, the server may have got a new IP address. A regular client keeps the old one until it is turned on again.
@@ -172,7 +211,7 @@ public sealed class WireGuardTunnel : IDisposable
         if (suspects.Count == 0 || Interlocked.Exchange(ref _resolving, 1) == 1) return;
         Task.Run(() =>
         {
-            try { RefreshAddresses(suspects, i => ResolveAddress(_cfg.Peers[i], 1), UseAddress); }
+            try { RefreshAddresses(suspects, i => ResolveAddress(_cfg.Peers[i]), UseAddress); }
             finally { Volatile.Write(ref _resolving, 0); }
         });
 
@@ -180,7 +219,9 @@ public sealed class WireGuardTunnel : IDisposable
         {
             if (fresh.Equals(_addresses[i])) return;
             _adapter.SetEndpoint(_cfg.Peers[i].PublicKey, fresh);
-            _log(T($"Serwer {_cfg.Peers[i].Host} ma nowy adres {fresh.Address} (był {_addresses[i]?.Address}).", $"The server {_cfg.Peers[i].Host} has a new address {fresh.Address} (was {_addresses[i]?.Address})."));
+            _log(_addresses[i] == null
+                ? T($"Znaleziono adres serwera {_cfg.Peers[i].Host}: {fresh.Address}. Dołączam go do tunelu.", $"Found the address of the server {_cfg.Peers[i].Host}: {fresh.Address}. Adding it to the tunnel.")
+                : T($"Serwer {_cfg.Peers[i].Host} ma nowy adres {fresh.Address} (był {_addresses[i]?.Address}).", $"The server {_cfg.Peers[i].Host} has a new address {fresh.Address} (was {_addresses[i]?.Address})."));
             _addresses[i] = fresh;
         }
     }

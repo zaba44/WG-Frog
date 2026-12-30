@@ -130,7 +130,7 @@ public sealed unsafe class WireGuardNt : IDisposable
                     flags |= 2;
                     w.PresharedKey.CopyTo(new Span<byte>(p + 40, 32));
                 }
-                *(ushort*)(p + 72) = (ushort)(w.Keepalive == 0 && addresses[i] != null ? WakeKeepalive : w.Keepalive);
+                *(ushort*)(p + 72) = (ushort)(w.Keepalive == 0 && w.Host.Length > 0 ? WakeKeepalive : w.Keepalive);
                 if (addresses[i] is { } e)
                 {
                     flags |= 8;

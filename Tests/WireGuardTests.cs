@@ -241,6 +241,58 @@ public class ProcessKillerTests
 
 public class PeerAddressTests
 {
+    private static readonly IPEndPoint Address = new(IPAddress.Parse("203.0.113.7"), 51820);
+
+    private static Peer Server(string host, params string[] allowedIPs)
+    {
+        var p = new Peer { Host = host, Port = 51820 };
+        p.AllowedIPs.AddRange(allowedIPs.Select(IPNetwork.Parse));
+        return p;
+    }
+
+    /// <summary>Only names starting with "ok" exist.</summary>
+    private static IPEndPoint?[] Resolve(IReadOnlyList<Peer> peers, List<string>? asked = null, params string[] routes) =>
+        WireGuardTunnel.ResolveAddresses(peers, w => WireGuardTunnel.TakesOverInternet(w, [.. routes.Select(IPNetwork.Parse)]), w =>
+        {
+            if (asked != null) lock (asked) asked.Add(w.Host);
+            return w.Host.StartsWith("ok") ? Address : throw new InvalidOperationException(w.Host);
+        }, 0);
+
+    [Fact]
+    public void Connects_to_the_servers_whose_names_are_known()
+    {
+        var asked = new List<string>();
+        Assert.Equal([null, Address, null], Resolve([Server("office"), Server("ok"), Server("")], asked));
+        Assert.Equal(["office", "office", "ok"], asked.Order());   // a second try, but no longer waiting that would hold up the others
+    }
+
+    [Fact]
+    public void No_known_server_is_an_error_after_five_tries()
+    {
+        var asked = new List<string>();
+        Assert.Equal("office", Assert.Throws<InvalidOperationException>(() => Resolve([Server("office")], asked)).Message);
+        Assert.Equal(5, asked.Count);
+        Assert.Throws<InvalidOperationException>(() => Resolve([Server("office"), Server("")]));   // the one without an Endpoint connects by itself, so it is not a server
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/0")]
+    [InlineData("128.0.0.0/1")]
+    [InlineData("0.0.0.0/5")]   // "everything except private networks"
+    [InlineData("::/0")]
+    public void An_unknown_server_for_the_whole_internet_stops_connecting(string network)
+    {
+        Peer[] peers = [Server("other"), Server("ok"), Server("exit", network)];
+        Assert.Equal("exit", Assert.Throws<InvalidOperationException>(() => Resolve(peers, null, network)).Message);
+        Assert.NotNull(Resolve(peers, null, "10.8.0.1/32")[1]);   // without that route the internet stays outside the tunnel
+    }
+
+    [Theory]
+    [InlineData("10.0.0.0/8")]
+    [InlineData("fc00::/7")]
+    public void A_private_network_is_not_the_whole_internet(string network) =>
+        Assert.NotNull(Resolve([Server("office", network), Server("ok")], null, network)[1]);
+
     [Fact]
     public void An_unknown_name_does_not_hold_back_the_other_peers()
     {
