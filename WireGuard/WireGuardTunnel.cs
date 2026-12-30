@@ -172,20 +172,27 @@ public sealed class WireGuardTunnel : IDisposable
         if (suspects.Count == 0 || Interlocked.Exchange(ref _resolving, 1) == 1) return;
         Task.Run(() =>
         {
-            try
-            {
-                foreach (int i in suspects)
-                {
-                    IPEndPoint fresh = ResolveAddress(_cfg.Peers[i], 1);
-                    if (fresh.Equals(_addresses[i])) continue;
-                    _adapter.SetEndpoint(_cfg.Peers[i].PublicKey, fresh);
-                    _log(T($"Serwer {_cfg.Peers[i].Host} ma nowy adres {fresh.Address} (był {_addresses[i]?.Address}).", $"The server {_cfg.Peers[i].Host} has a new address {fresh.Address} (was {_addresses[i]?.Address})."));
-                    _addresses[i] = fresh;
-                }
-            }
-            catch (InvalidOperationException) { /* no internet; we will try again in half a minute */ }
+            try { RefreshAddresses(suspects, i => ResolveAddress(_cfg.Peers[i], 1), UseAddress); }
             finally { Volatile.Write(ref _resolving, 0); }
         });
+
+        void UseAddress(int i, IPEndPoint fresh)
+        {
+            if (fresh.Equals(_addresses[i])) return;
+            _adapter.SetEndpoint(_cfg.Peers[i].PublicKey, fresh);
+            _log(T($"Serwer {_cfg.Peers[i].Host} ma nowy adres {fresh.Address} (był {_addresses[i]?.Address}).", $"The server {_cfg.Peers[i].Host} has a new address {fresh.Address} (was {_addresses[i]?.Address})."));
+            _addresses[i] = fresh;
+        }
+    }
+
+    /// <summary>A name that cannot be resolved skips only its own peer. The others may have got a new address in the meantime.</summary>
+    internal static void RefreshAddresses(IEnumerable<int> peers, Func<int, IPEndPoint> resolve, Action<int, IPEndPoint> use)
+    {
+        foreach (int i in peers)
+        {
+            try { use(i, resolve(i)); }
+            catch (InvalidOperationException) { /* no internet or no such name; we will try again in half a minute */ }
+        }
     }
 
     public void Dispose() => _adapter.Dispose();

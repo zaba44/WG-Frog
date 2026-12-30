@@ -238,3 +238,20 @@ public class ProcessKillerTests
         Assert.True(ProcessKiller.Kill(p.Id, 1000));
     }
 }
+
+public class PeerAddressTests
+{
+    [Fact]
+    public void An_unknown_name_does_not_hold_back_the_other_peers()
+    {
+        var used = new List<(int Peer, string Address)>();
+        WireGuardTunnel.RefreshAddresses([0, 1, 2],
+            i => i == 0 ? throw new InvalidOperationException("no such name") : new IPEndPoint(IPAddress.Parse($"203.0.113.{i}"), 51820),
+            (i, fresh) =>
+            {
+                if (i == 1) throw new InvalidOperationException("the adapter refused");
+                used.Add((i, fresh.Address.ToString()));
+            });
+        Assert.Equal([(2, "203.0.113.2")], used);
+    }
+}
