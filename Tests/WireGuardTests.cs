@@ -252,7 +252,7 @@ public class PeerAddressTests
 
     /// <summary>Only names starting with "ok" exist.</summary>
     private static IPEndPoint?[] Resolve(IReadOnlyList<Peer> peers, List<string>? asked = null, params string[] routes) =>
-        WireGuardTunnel.ResolveAddresses(peers, w => WireGuardTunnel.TakesOverInternet(w, [.. routes.Select(IPNetwork.Parse)]), w =>
+        WireGuardTunnel.ResolveAddresses(peers, w => WireGuardTunnel.TakesOverInternet(peers, w, [.. routes.Select(IPNetwork.Parse)]), w =>
         {
             if (asked != null) lock (asked) asked.Add(w.Host);
             return w.Host.StartsWith("ok") ? Address : throw new InvalidOperationException(w.Host);
@@ -261,9 +261,25 @@ public class PeerAddressTests
     [Fact]
     public void Connects_to_the_servers_whose_names_are_known()
     {
-        var asked = new List<string>();
-        Assert.Equal([null, Address, null], Resolve([Server("office"), Server("ok"), Server("")], asked));
-        Assert.Equal(["office", "office", "ok"], asked.Order());   // a second try, but no longer waiting that would hold up the others
+        Assert.Equal([null, Address, null], Resolve([Server("office"), Server("ok"), Server("")]));
+    }
+
+    [Fact]
+    public void A_slow_name_does_not_hold_up_the_known_servers()
+    {
+        using var end = new ManualResetEventSlim();
+        IPEndPoint Ask(Peer w)
+        {
+            if (w.Host == "slow") end.Wait(20_000);
+            return Address;
+        }
+        var time = Stopwatch.StartNew();
+        Assert.Equal([null, Address], WireGuardTunnel.ResolveAddresses([Server("slow"), Server("ok")], w => false, Ask, 0, 50));
+        Assert.True(time.ElapsedMilliseconds < 10_000);
+
+        // The same name is worth waiting for when the tunnel cannot start without it.
+        new Thread(() => { Thread.Sleep(300); end.Set(); }) { IsBackground = true }.Start();
+        Assert.Equal([Address, Address], WireGuardTunnel.ResolveAddresses([Server("slow"), Server("ok")], w => w.Host == "slow", Ask, 0, 50));
     }
 
     [Fact]
@@ -278,32 +294,77 @@ public class PeerAddressTests
     [Theory]
     [InlineData("0.0.0.0/0")]
     [InlineData("128.0.0.0/1")]
-    [InlineData("0.0.0.0/5")]   // "everything except private networks"
+    [InlineData("0.0.0.0/5", "8.0.0.0/7", "11.0.0.0/8", "12.0.0.0/6", "16.0.0.0/4", "32.0.0.0/3")]   // "everything except private networks"
     [InlineData("::/0")]
-    public void An_unknown_server_for_the_whole_internet_stops_connecting(string network)
+    [InlineData("2000::/4", "3000::/4")]
+    public void An_unknown_server_for_the_whole_internet_stops_connecting(params string[] networks)
     {
-        Peer[] peers = [Server("other"), Server("ok"), Server("exit", network)];
-        Assert.Equal("exit", Assert.Throws<InvalidOperationException>(() => Resolve(peers, null, network)).Message);
-        Assert.NotNull(Resolve(peers, null, "10.8.0.1/32")[1]);   // without that route the internet stays outside the tunnel
+        Peer[] peers = [Server("other"), Server("ok", "10.8.0.0/24"), Server("exit", networks)];
+        Assert.Equal("exit", Assert.Throws<InvalidOperationException>(() => Resolve(peers, null, networks)).Message);
+        Assert.NotNull(Resolve(peers, null, "10.8.0.1/32")[1]);   // without those routes the internet stays outside the tunnel
+    }
+
+    [Fact]
+    public void The_internet_through_a_known_server_does_not_need_the_others() =>
+        Assert.NotNull(Resolve([Server("office", "10.0.0.0/8", "fc00::/7"), Server("ok", "0.0.0.0/0", "::/0")], null, "0.0.0.0/0", "::/0", "10.0.0.0/8", "fc00::/7")[1]);
+
+    [Fact]
+    public void Narrower_networks_of_the_others_do_not_count()
+    {
+        Assert.NotNull(Resolve([Server("office", "32.0.0.0/3"), Server("ok", "32.0.0.0/4", "48.0.0.0/4")], null, "32.0.0.0/3", "32.0.0.0/4", "48.0.0.0/4")[1]);
+        Assert.NotNull(Resolve([Server("office", "16.0.0.0/4", "16.0.0.0/5", "24.0.0.0/5"), Server("ok")], null, "16.0.0.0/4", "16.0.0.0/5", "24.0.0.0/5")[1]);   // its own overlapping networks count once
+        Assert.Throws<InvalidOperationException>(() => Resolve([Server("office", "::/0", "0.0.0.0/0"), Server("ok", "10.0.0.5/32", "2001:db8::1/128")], null, "::/0", "0.0.0.0/0", "10.0.0.5/32"));
+    }
+
+    [Fact]
+    public void WireGuard_chooses_the_narrowest_network()
+    {
+        Peer wide = Server("a", "0.0.0.0/0"), narrow = Server("b", "10.60.0.0/16"), same = Server("c", "10.60.0.0/16");
+        Assert.Same(narrow, WireGuardTunnel.Owner([wide, narrow], IPNetwork.Parse("10.60.0.53/32")));
+        Assert.Same(wide, WireGuardTunnel.Owner([wide, narrow], IPNetwork.Parse("10.0.0.0/8")));
+        Assert.Same(same, WireGuardTunnel.Owner([narrow, same], IPNetwork.Parse("10.60.0.0/16")));   // the later peer takes the network over
+        Assert.Null(WireGuardTunnel.Owner([narrow], IPNetwork.Parse("192.168.1.1/32")));
     }
 
     [Theory]
-    [InlineData("10.0.0.0/8")]
-    [InlineData("fc00::/7")]
-    public void A_private_network_is_not_the_whole_internet(string network) =>
-        Assert.NotNull(Resolve([Server("office", network), Server("ok")], null, network)[1]);
+    [InlineData("10.60.0.53", 0, true)]
+    [InlineData("10.60.0.53", 16, true)]
+    [InlineData("10.60.0.53", 24, false)]   // the local network is narrower, so it keeps its DNS
+    [InlineData("10.61.0.53", 0, false)]
+    public void Notices_that_a_server_would_take_over_the_dns(string dns, int prefix, bool expected)
+    {
+        Peer office = Server("office", "10.60.0.0/16"), other = Server("ok", "10.61.0.0/16");
+        IPNetwork[] routes = [.. office.AllowedIPs, .. other.AllowedIPs];
+        Assert.Equal(expected, WireGuardTunnel.TakesOverDns([office, other], office, routes, [(IPAddress.Parse(dns), prefix)]));
+        Assert.False(WireGuardTunnel.TakesOverDns([office, other], office, [.. other.AllowedIPs], [(IPAddress.Parse(dns), prefix)]));
+    }
 
     [Fact]
-    public void An_unknown_name_does_not_hold_back_the_other_peers()
+    public async Task An_unknown_or_slow_name_does_not_hold_back_the_other_peers()
     {
-        var used = new List<(int Peer, string Address)>();
-        WireGuardTunnel.RefreshAddresses([0, 1, 2],
-            i => i == 0 ? throw new InvalidOperationException("no such name") : new IPEndPoint(IPAddress.Parse($"203.0.113.{i}"), 51820),
-            (i, fresh) =>
-            {
-                if (i == 1) throw new InvalidOperationException("the adapter refused");
-                used.Add((i, fresh.Address.ToString()));
-            });
-        Assert.Equal([(2, "203.0.113.2")], used);
+        using var end = new ManualResetEventSlim();
+        using var second = new ManualResetEventSlim();
+        var used = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        int[] busy = new int[4];
+        IPEndPoint Resolve(int i)
+        {
+            if (i == 0) throw new InvalidOperationException("no such name");
+            if (i == 1) end.Wait(20_000);
+            return Address;
+        }
+        void Use(int i, IPEndPoint fresh)
+        {
+            if (i == 2) throw new InvalidOperationException("the adapter refused");
+            used.Enqueue(i);
+            if (i == 3) second.Set();
+        }
+        Task all = WireGuardTunnel.RefreshAddresses([0, 1, 2, 3], busy, Resolve, Use);
+        Assert.True(second.Wait(10_000));
+        await WireGuardTunnel.RefreshAddresses([1], busy, Resolve, Use);   // the previous query is still running, so there is no second one
+        Assert.Equal([3], used);
+        end.Set();
+        await all;
+        Assert.Equal([3, 1], used);
+        Assert.Equal([0, 0, 0, 0], busy);
     }
 }

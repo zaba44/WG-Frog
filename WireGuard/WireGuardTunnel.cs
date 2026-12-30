@@ -1,5 +1,6 @@
 // © 2026 Dominik Żabiński, https://github.com/zaba44/WG-Frog. SPDX-License-Identifier: GPL-3.0-only. Additional terms: NOTICE.md
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,7 +19,14 @@ public sealed class WireGuardTunnel : IDisposable
     private readonly IPEndPoint?[] _addresses;
     private readonly long _startedAt = Environment.TickCount64;
     private long _nextCheck;
-    private int _resolving;
+    private readonly int[] _resolving;
+
+    /// <summary>Servers without an address at the start, until their first handshake.</summary>
+    private readonly List<Peer> _latecomers;
+    private readonly IPAddress[] _dns;
+    private readonly Guid _adapterId;
+    private IPAddress[] _dnsInUse = [];
+    private bool _dnsPending;
     private readonly List<Peer> _wokenPeers;
     private readonly PeerLiveness _liveness = new();
 
@@ -58,8 +66,11 @@ public sealed class WireGuardTunnel : IDisposable
         _cfg = cfg;
         _log = log;
         foreach (string u in cfg.Notes) log(u);
-        _addresses = ResolveAddresses(cfg.Peers, w => TakesOverInternet(w, routes), ResolveAddress);
-        foreach (Peer w in cfg.Peers.Where((w, i) => w.Host.Length > 0 && _addresses[i] == null))
+        _resolving = new int[cfg.Peers.Count];
+        var resolvers = new Lazy<List<(IPAddress, int)>>(SystemResolvers);
+        _addresses = ResolveAddresses(cfg.Peers, w => TakesOverInternet(cfg.Peers, w, routes) || TakesOverDns(cfg.Peers, w, routes, resolvers.Value), ResolveAddress);
+        _latecomers = [.. cfg.Peers.Where((w, i) => w.Host.Length > 0 && _addresses[i] == null)];
+        foreach (Peer w in _latecomers)
             log(T($"UWAGA: nie udało się znaleźć adresu serwera {w.Host}. Łączę się z pozostałymi, a ten dołączę, gdy jego nazwa zacznie działać.", $"WARNING: could not find the address of the server {w.Host}. Connecting to the others; this one will join when its name starts working."));
 
         _wokenPeers = [.. cfg.Peers.Where(w => w.Keepalive == 0 && w.Host.Length > 0)];
@@ -84,9 +95,10 @@ public sealed class WireGuardTunnel : IDisposable
             foreach (IPNetwork t in routes) RouteTable.Add(_adapter.Luid, t);
 
             // A DNS server from a network that does not go through the tunnel would only slow down all queries.
-            IPAddress[] servers = dns ? [.. cfg.Dns.Where(d => !cfg.Routes.Any(t => t.Contains(d)) || routes.Any(t => t.Contains(d)))] : [];
-            RouteTable.SetDns(id, servers, servers.Length > 0 ? cfg.DnsDomains : []);
-            if (cfg.Dns.Count > servers.Length) log(T("Serwery DNS z konfiguracji pominięte: ", "DNS servers from the configuration skipped: ") + string.Join(", ", cfg.Dns.Except(servers)) + ".");
+            _dns = dns ? [.. cfg.Dns.Where(d => !cfg.Routes.Any(t => t.Contains(d)) || routes.Any(t => t.Contains(d)))] : [];
+            _adapterId = id;
+            UseDns();
+            if (cfg.Dns.Count > _dns.Length) log(T("Serwery DNS z konfiguracji pominięte: ", "DNS servers from the configuration skipped: ") + string.Join(", ", cfg.Dns.Except(_dns)) + ".");
             PublicKey = _adapter.ReadPeers().PublicKey;
         }
         catch { _adapter.Dispose(); throw; }
@@ -115,40 +127,85 @@ public sealed class WireGuardTunnel : IDisposable
     }
 
     /// <summary>
-    /// Addresses of all servers. A name that cannot be resolved gives null, and WatchAddresses adds that server later.
+    /// Addresses of all servers, asked at the same time. A name that cannot be resolved gives null, and WatchAddresses adds that server later.
     /// Without any address there is nothing to connect to, so that is an error, and so is a missing server that the tunnel cannot start without.
     /// </summary>
     /// <param name="required">Peers whose address must be known from the start.</param>
-    internal static IPEndPoint?[] ResolveAddresses(IReadOnlyList<Peer> peers, Func<Peer, bool> required, Func<Peer, IPEndPoint> resolve, int pause = 1500)
+    /// <param name="grace">How long the servers already found wait for the others. The next tunnel waits for our routes for 15 s at most.</param>
+    internal static IPEndPoint?[] ResolveAddresses(IReadOnlyList<Peer> peers, Func<Peer, bool> required, Func<Peer, IPEndPoint> resolve, int pause = 1500, int grace = 5000)
     {
-        var found = new IPEndPoint?[peers.Count];
-        var errors = new InvalidOperationException?[peers.Count];
-        for (int attempt = 1; ; attempt++)
+        bool finished = false;
+        (Peer Peer, Task<(IPEndPoint? Address, InvalidOperationException? Error)> Task)[] all =
+            [.. peers.Where(w => w.Host.Length > 0).Select(w => (w, OwnThread(() => Ask(w))))];
+        Task[] tasks = [.. all.Select(x => x.Task)];
+        if (!Task.WaitAll(tasks, grace))
+            while (!CanStart() && !Task.WaitAll(tasks, 100)) { }
+        if (all.Length > 0 && !CanStart())
         {
-            // At the same time, so that one dead name does not add its waiting time to the others.
-            int[] missing = [.. Enumerable.Range(0, peers.Count).Where(i => peers[i].Host.Length > 0 && found[i] == null)];
-            Task.WhenAll(missing.Select(i => Task.Run(() =>
-            {
-                try { found[i] = resolve(peers[i]); }
-                catch (InvalidOperationException e) { errors[i] = e; }
-            }))).GetAwaiter().GetResult();
-            missing = [.. missing.Where(i => found[i] == null)];
-            if (missing.Length == 0) return found;
+            var failed = all.Where(x => Found(x.Task) == null).ToArray();
+            throw failed.OrderByDescending(x => required(x.Peer)).First().Task.Result.Error!;
+        }
+        Volatile.Write(ref finished, true);   // WatchAddresses asks about the missing ones from now on
+        return [.. peers.Select(w => all.Where(x => x.Peer == w).Select(x => Found(x.Task)).FirstOrDefault())];
 
-            bool canStart = found.Any(x => x != null) && !missing.Any(i => required(peers[i]));
-            if (canStart && attempt >= 2) return found;
-            if (attempt >= 5) throw errors[missing.FirstOrDefault(i => required(peers[i]), missing[0])]!;
-            Thread.Sleep(pause);
+        static IPEndPoint? Found(Task<(IPEndPoint? Address, InvalidOperationException? Error)> t) => t.IsCompleted ? t.Result.Address : null;
+
+        bool CanStart() => all.Any(x => Found(x.Task) != null) && !all.Any(x => Found(x.Task) == null && required(x.Peer));
+
+        (IPEndPoint?, InvalidOperationException?) Ask(Peer w)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try { return (resolve(w), null); }
+                catch (InvalidOperationException e) when (attempt >= 5 || Volatile.Read(ref finished)) { return (null, e); }
+                catch (InvalidOperationException) { Thread.Sleep(pause); }
+            }
         }
     }
 
-    /// <summary>
-    /// A server that takes over almost all traffic. Routes to it without its address would cut off the internet,
-    /// and with it the DNS needed to find that address. "Everything except private networks" lists start with 0.0.0.0/5.
-    /// </summary>
-    internal static bool TakesOverInternet(Peer w, IReadOnlyCollection<IPNetwork> routes) => w.AllowedIPs.Any(IsWide) && routes.Any(IsWide);
+    /// <summary>A DNS query may block for many seconds. On shared threads a few dead names would hold up all the other work.</summary>
+    private static Task<T> OwnThread<T>(Func<T> work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    private static bool IsWide(IPNetwork n) => n.PrefixLength <= (n.BaseAddress.AddressFamily == AddressFamily.InterNetwork ? 7 : 3);
+    /// <summary>The peer that WireGuard sends this network to: the narrowest AllowedIPs, and the last one among equal.</summary>
+    internal static Peer? Owner(IEnumerable<Peer> peers, IPNetwork network) =>
+        peers.SelectMany(w => w.AllowedIPs.Where(a => a.ContainsNetwork(network)).Select(a => (Peer: w, a.PrefixLength))).Reverse().OrderByDescending(x => x.PrefixLength).FirstOrDefault().Peer;
+
+    /// <summary>
+    /// Whether the server has at least 1/8 of all addresses, which is the whole public IPv6. Without its address the tunnel would cut off the internet,
+    /// and starting without its routes would send that traffic outside the tunnel. Counts the installed routes, because the internet is often written as many smaller networks.
+    /// </summary>
+    internal static bool TakesOverInternet(IReadOnlyList<Peer> peers, Peer w, IReadOnlyCollection<IPNetwork> routes) =>
+        routes.Distinct().Where(t => !routes.Any(x => x != t && x.ContainsNetwork(t))).GroupBy(t => t.BaseAddress.AddressFamily).Any(g => g.Sum(t => Share(peers, w, t)) >= 0.125);
+
+    /// <summary>The part of all addresses that lies in this network and belongs to the peer, without the narrower networks of the others.</summary>
+    private static double Share(IEnumerable<Peer> peers, Peer w, IPNetwork network)
+    {
+        if (!peers.Any(x => x.AllowedIPs.Any(a => a != network && network.ContainsNetwork(a)))) return Owner(peers, network) == w ? Math.Pow(2, -network.PrefixLength) : 0;
+        byte[] upper = network.BaseAddress.GetAddressBytes();
+        upper[network.PrefixLength / 8] |= (byte)(0x80 >> network.PrefixLength % 8);
+        return Share(peers, w, new IPNetwork(network.BaseAddress, network.PrefixLength + 1)) + Share(peers, w, new IPNetwork(new IPAddress(upper), network.PrefixLength + 1));
+    }
+
+    /// <summary>Whether questions to the DNS servers of this computer would go to that server. Then its name could never be resolved.</summary>
+    /// <param name="resolvers">DNS servers and the prefix length of the route Windows uses for them now. A narrower route stays in force.</param>
+    internal static bool TakesOverDns(IReadOnlyList<Peer> peers, Peer w, IReadOnlyCollection<IPNetwork> routes, IEnumerable<(IPAddress Server, int Prefix)> resolvers) =>
+        resolvers.Any(d => routes.Any(t => t.PrefixLength >= d.Prefix && t.Contains(d.Server)) && Owner(peers, IpNetworks.Host(d.Server)) == w);
+
+    private static List<(IPAddress, int)> SystemResolvers()
+    {
+        List<RouteEntry> routes = RouteTable.ReadAll();
+        return [.. NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up).SelectMany(n => n.GetIPProperties().DnsAddresses).Distinct()
+            .Select(d => (d, routes.Where(t => t.Network.Contains(d)).Select(t => t.Network.PrefixLength).DefaultIfEmpty(0).Max()))];
+    }
+
+    /// <summary>A DNS server behind a latecomer does not answer yet, and Windows would keep asking it, also about that missing address.</summary>
+    private void UseDns()
+    {
+        IPAddress[] ready = [.. _dns.Where(d => Owner(_cfg.Peers, IpNetworks.Host(d)) is not { } w || !_latecomers.Contains(w))];
+        if (ready.Length == _dnsInUse.Length && ready.Length > 0) return;
+        RouteTable.SetDns(_adapterId, ready, ready.Length > 0 ? _cfg.DnsDomains : []);
+        _dnsInUse = ready;
+    }
 
     public List<PeerStatus> ReadStatus()
     {
@@ -165,6 +222,7 @@ public sealed class WireGuardTunnel : IDisposable
         {
             if (Keepalive(w, WireGuardNt.WakeKeepalive)) _wokenPeers.Add(w);
         }
+        if (_latecomers.Count > 0 || _dnsPending) WelcomeLatecomers(state);
         WatchAddresses(state);
         return state;
 
@@ -176,19 +234,30 @@ public sealed class WireGuardTunnel : IDisposable
         }
     }
 
-    /// <summary>The server that has not replied for the longest time, or whose name still cannot be resolved. A peer without an Endpoint connects when it wants to, so its silence is not an error.</summary>
+    /// <summary>The server that has not replied for the longest time, or has not joined yet because its name could not be resolved. A peer without an Endpoint connects when it wants to, so its silence is not an error.</summary>
     /// <returns>AnotherPeerReplies = at least one other peer has a recent handshake and is not silent.</returns>
     public (string Server, long Seconds, bool AnotherPeerReplies)? FindSilentPeer(List<PeerStatus> state)
     {
-        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentSeconds(x.Key) ?? SecondsWithoutAddress(x.Peer))).ToList();
+        var w = _cfg.Peers.Where(x => x.Host.Length > 0).Select(x => (Peer: x, Key: Convert.ToBase64String(x.PublicKey))).Select(x => (x.Peer, x.Key, SilentFor: _liveness.SilentSeconds(x.Key) ?? SecondsWithoutHandshake(x.Peer))).ToList();
         if (w.Where(x => x.SilentFor != null).OrderByDescending(x => x.SilentFor).FirstOrDefault() is not { SilentFor: { } seconds } worst) return null;
         bool others = state.Any(s => s.LastHandshakeUtc is { } u && DateTime.UtcNow - u < TimeSpan.FromSeconds(180) && _liveness.SilentSeconds(s.Key) == null);
         return (worst.Peer.Host.Contains(':') ? $"[{worst.Peer.Host}]:{worst.Peer.Port}" : $"{worst.Peer.Host}:{worst.Peer.Port}", seconds, others);
     }
 
-    /// <summary>The first repeated query goes out after 20 s, so an earlier warning would be premature.</summary>
-    private long? SecondsWithoutAddress(Peer w) =>
-        _addresses[_cfg.Peers.IndexOf(w)] == null && (Environment.TickCount64 - _startedAt) / 1000 is >= 30 and var s ? s : null;
+    /// <summary>A latecomer is silent until its first handshake, because a found address alone does not mean it replies. The first repeated query goes out after 20 s, so an earlier warning would be premature.</summary>
+    private long? SecondsWithoutHandshake(Peer w) => _latecomers.Contains(w) && (Environment.TickCount64 - _startedAt) / 1000 is >= 30 and var s ? s : null;
+
+    /// <summary>A handshake may come after WatchAddresses finds the address, or from the server itself when it is the first to call.</summary>
+    private void WelcomeLatecomers(List<PeerStatus> state)
+    {
+        if (_latecomers.RemoveAll(w => state.Find(s => s.Key == Convert.ToBase64String(w.PublicKey))?.LastHandshakeUtc != null) > 0) _dnsPending = true;
+        if (!_dnsPending) return;
+        int before = _dnsInUse.Length;
+        try { UseDns(); }
+        catch (InvalidOperationException) { return; }   // we will try again in a second
+        _dnsPending = false;
+        if (_dnsInUse.Length > before) _log(T("Włączone serwery DNS: ", "DNS servers turned on: ") + string.Join(", ", _dnsInUse.AsEnumerable()) + ".");
+    }
 
     /// <summary>
     /// When handshakes stop, the server may have got a new IP address. A regular client keeps the old one until it is turned on again.
@@ -208,12 +277,7 @@ public sealed class WireGuardTunnel : IDisposable
             DateTime? u = state.FirstOrDefault(s => s.Key == Convert.ToBase64String(w.PublicKey))?.LastHandshakeUtc;
             if (u == null || DateTime.UtcNow - u > TimeSpan.FromSeconds(150)) suspects.Add(i);
         }
-        if (suspects.Count == 0 || Interlocked.Exchange(ref _resolving, 1) == 1) return;
-        Task.Run(() =>
-        {
-            try { RefreshAddresses(suspects, i => ResolveAddress(_cfg.Peers[i]), UseAddress); }
-            finally { Volatile.Write(ref _resolving, 0); }
-        });
+        _ = RefreshAddresses(suspects, _resolving, i => ResolveAddress(_cfg.Peers[i]), UseAddress);
 
         void UseAddress(int i, IPEndPoint fresh)
         {
@@ -226,15 +290,16 @@ public sealed class WireGuardTunnel : IDisposable
         }
     }
 
-    /// <summary>A name that cannot be resolved skips only its own peer. The others may have got a new address in the meantime.</summary>
-    internal static void RefreshAddresses(IEnumerable<int> peers, Func<int, IPEndPoint> resolve, Action<int, IPEndPoint> use)
-    {
-        foreach (int i in peers)
+    /// <summary>Each peer separately, so a name that cannot be resolved or takes long does not hold back the others.</summary>
+    /// <param name="busy">1 = the previous query about this peer is still running.</param>
+    internal static Task RefreshAddresses(IEnumerable<int> peers, int[] busy, Func<int, IPEndPoint> resolve, Action<int, IPEndPoint> use) =>
+        Task.WhenAll(peers.Where(i => Interlocked.Exchange(ref busy[i], 1) == 0).Select(i => OwnThread(() =>
         {
             try { use(i, resolve(i)); }
             catch (InvalidOperationException) { /* no internet or no such name; we will try again in half a minute */ }
-        }
-    }
+            finally { Volatile.Write(ref busy[i], 0); }
+            return true;
+        })));
 
     public void Dispose() => _adapter.Dispose();
 }
