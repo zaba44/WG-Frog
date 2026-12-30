@@ -60,7 +60,7 @@ internal static class UninstallCleanup
         {
             Guid[] mine = [.. store.Tunnels.Where(t => t.BeforeSignIn).Select(t => t.Id)];
             string[]? foreign = ForeignTunnels(mine);
-            string? oldCopy = DataTakeover.IsOldCopyThere(store.Settings.TakenOverFrom) ? store.Settings.TakenOverFrom : null;
+            string? oldCopy = new[] { UserData.Folder, store.Settings.TakenOverFrom }.FirstOrDefault(DataTakeover.IsOldCopyThere);   // a zip copy may also be unpacked to our data folder
             if (foreign is { Length: 0 } && oldCopy == null || !quiet && AskAboutService(foreign, oldCopy)) ServiceInstaller.Remove(_ => { });
             else
             {

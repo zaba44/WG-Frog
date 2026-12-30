@@ -93,6 +93,7 @@ public static class WindowsStartup
                 return null;
             }
             if (!z.IsEnabledAndElevated) return null;   // someone disabled it in Task Scheduler or an ordinary program created it, so do not give it any rights
+            if (!z.IsMine) return null;   // its owner's program takes care of it; from here the task would move to this account
             if (z.DataFolder == null)
             {
                 if (!IsSamePath(z.Folder, UserData.Folder) && File.Exists(z.Program))
@@ -103,7 +104,6 @@ public static class WindowsStartup
                 TakeOver(log);
                 return null;
             }
-            if (!z.IsMine) return null;   // its owner's program refreshes the copy; from here the task would move to this account
             bool moved = !Directory.Exists(z.DataFolder) || abandoned != null && IsSamePath(z.DataFolder, abandoned);
             if (ServiceInstaller.FileVersion(FilePath) >= ServiceInstaller.FileVersion(Environment.ProcessPath!) && !Directory.Exists(OldFolder) && File.Exists(LauncherPath) && !moved) return null;
             Install(moved ? UserData.Folder : z.DataFolder, log);

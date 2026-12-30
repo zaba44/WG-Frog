@@ -18,9 +18,6 @@ internal static partial class Program
     /// <summary>Kept open until the program ends, see GenuineFiles.LockFile.</summary>
     private static FileStream? _exe;
 
-    /// <summary>The user did not agree in the Windows consent window (ERROR_CANCELLED).</summary>
-    internal const int Cancelled = 1223;
-
     [STAThread]
     private static int Main(string[] args)
     {
@@ -36,16 +33,15 @@ internal static partial class Program
             return 0;
         }
 
+        if (!Environment.IsPrivilegedProcess)   // only the exe made for the installer starts like this
+        {
+            Elevate(args);
+            return 0;
+        }
         if (InstalledProgram.IsRunning)
         {
             if (InstalledProgram.RestartThroughLauncher(args)) return 0;
             UserData.SetFolder(InstalledProgram.DataFolder);
-        }
-        if (!Environment.IsPrivilegedProcess)   // a copy of the exe made for the installer, moved elsewhere
-        {
-            try { using Process? p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, args) { UseShellExecute = true, Verb = "runas" }); }
-            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == Cancelled) { }
-            return 0;
         }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => SaveError(e.ExceptionObject as Exception);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -79,6 +75,22 @@ internal static partial class Program
         if (InstalledProgram.IsRunning) TakeOverTunnels();
         Application.Run(new MainWindow([.. args.SkipWhile(a => a is not ("--polacz" or "--connect")).Skip(1)], withWindows));
         return 0;
+    }
+
+    /// <summary>
+    /// In a protected folder only the launcher may get administrator rights: this exe would take the user's environment variables along. They also
+    /// say nothing here about how the program was started, because any program can set them.
+    /// </summary>
+    private static void Elevate(string[] args)
+    {
+        string file = InstalledProgram.IsRunning ? InstalledProgram.LauncherPath : WindowsStartup.IsRunningFromStartupCopy ? WindowsStartup.LauncherPath : Environment.ProcessPath!;
+        try { using Process? p = Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(file) }); }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { /* the user did not agree in the Windows consent window */ }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            string reason = new System.ComponentModel.Win32Exception(e.NativeErrorCode).Message;   // without the English text that .NET adds
+            MessageBox.Show(T($"Nie udało się uruchomić {file}.\n{reason}\n\nZainstaluj WG-Frog jeszcze raz.", $"Could not start {file}.\n{reason}\n\nInstall WG-Frog again."), "WG-Frog", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     /// <summary>The installed program starts with an empty list, although the tunnels may be in the folder of the zip version.</summary>
