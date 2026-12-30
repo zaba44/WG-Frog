@@ -24,7 +24,7 @@ internal static class UninstallCleanup
             if (!Program.TryAcquire(single, 5000)) throw new InvalidOperationException(T("WG-Frog jeszcze działa. Zakończ go (prawy przycisk na ikonie przy zegarze, „Zakończ”) i odinstaluj ponownie.", "WG-Frog is still running. Quit it (right-click the tray icon, “Quit”) and uninstall again."));
             TunnelStore store = TunnelStore.Load(_ => { });
             Language.SetLanguage(store.Settings.Language);
-            string left = CleanUp(store);
+            string left = CleanUp(store, quiet);
             if (args.Contains(DeleteDataArgument)) DeleteData(UserData.Folder);
             if (left.Length > 0 && !quiet) QuestionDialog.ShowWarning(null, left);
             return 0;
@@ -37,7 +37,7 @@ internal static class UninstallCleanup
     }
 
     /// <returns>What stays, for the user. Empty = nothing.</returns>
-    private static string CleanUp(TunnelStore store)
+    private static string CleanUp(TunnelStore store, bool quiet)
     {
         InstalledProgram.KillLeftovers();
         string left = "";
@@ -54,21 +54,29 @@ internal static class UninstallCleanup
         {
             Guid[] mine = [.. store.Tunnels.Where(t => t.BeforeSignIn).Select(t => t.Id)];
             string[]? foreign = ForeignTunnels(mine);
-            if (foreign is { Length: 0 } || foreign == null && mine.Length > 0) ServiceInstaller.Remove(_ => { });
+            if (foreign is { Length: 0 } || foreign == null && mine.Length > 0 || !quiet && AskAboutService(foreign)) ServiceInstaller.Remove(_ => { });
             else
             {
                 shared = true;
-                left = T("Usługa WG-Frog została, bo prowadzi tunele spoza listy tego programu", "The WG-Frog service stays, because it runs tunnels that are not on the list of this program") + (foreign == null ? "." : $": {string.Join(", ", foreign)}.")
-                    + T(" Należą do innej kopii WG-Frog i tam można ją usunąć.", " They belong to another copy of WG-Frog, and the service can be removed there.");
                 if (foreign != null) foreach (Guid id in mine) Task.Run(() => new ServiceClient().Remove(id)).GetAwaiter().GetResult();
             }
         }
-        if (!shared && AdapterInstaller.Find() != null) AdapterInstaller.Remove(_ => { });
+        if (!shared && AdapterInstaller.Find() != null)
+        {
+            // Without the adapter nothing else is lost, so this does not stop the uninstaller.
+            try { AdapterInstaller.Remove(_ => { }); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { left = T($"Karta sieciowa FrogVXLAN została, bo Windows nie pozwolił jej usunąć: {e.Message} Możesz ją odinstalować w Menedżerze urządzeń.", $"The FrogVXLAN network adapter stays, because Windows did not let it be removed: {e.Message} You can uninstall it in Device Manager."); }
+        }
+        DataTakeover.RemoveShortcut();
         WindowsNetwork.RemoveFirewallRule();
         WindowsNetwork.RemoveWireGuardFirewallRule();
         WindowsNetwork.Run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=all", "program=" + InstalledProgram.FilePath);
         return left;
     }
+
+    /// <summary>Its tunnels may belong to a zip copy or to another person who uses this computer. Without the program they could still work, but nobody could change them.</summary>
+    private static bool AskAboutService(string[]? foreign) => QuestionDialog.Confirm(null, T("Usługa WG-Frog prowadzi tunele, których nie ma na Twojej liście", "The WG-Frog service runs tunnels that are not on your list") + (foreign == null ? "." : $": {string.Join(", ", foreign)}.")
+        + T("\n\nUsunąć ją razem z nimi? Wybierz „Anuluj”, jeśli używa ich inna kopia WG-Frog albo inna osoba.", "\n\nRemove it together with them? Choose “Cancel” if another copy of WG-Frog or another person uses them."), T("Usuń usługę", "Remove service"), true);
 
     /// <summary>Names of the tunnels in the service that this program does not have. Null = the service does not answer.</summary>
     private static string[]? ForeignTunnels(Guid[] mine)

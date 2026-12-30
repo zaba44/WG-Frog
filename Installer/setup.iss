@@ -15,7 +15,7 @@
 
 [Setup]
 ; Never change AppId: an update recognizes the installed program by it.
-AppId={{8C1E7C0B-5B0D-4C53-9A0E-6E1F3B7D2A44}
+AppId={{37793D37-F79A-4AB1-A5AE-F59C64B3B390}
 AppName=WG-Frog
 AppVersion={#Version}
 AppVerName=WG-Frog {#Version}

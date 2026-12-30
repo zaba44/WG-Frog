@@ -16,7 +16,7 @@ internal static class InstalledProgram
     public static string DataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WG-Frog");
 
     /// <summary>The shortcuts lead here, see Autostart\start.c.</summary>
-    private static string LauncherPath => Path.Combine(Folder, "WG-Frog-start.exe");
+    public static string LauncherPath => Path.Combine(Folder, "WG-Frog-start.exe");
 
     public const string RestartArgument = "--after-restart";
 

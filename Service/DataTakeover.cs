@@ -57,7 +57,16 @@ internal static class DataTakeover
     public static void CreateDataFolder() => UserData.Unprivileged(() => Directory.CreateDirectory(TunnelStore.Folder));
 
     /// <summary>A desktop shortcut to the old copy would show the old list, which no longer changes.</summary>
-    private static void MoveShortcut(string source)
+    private static void MoveShortcut(string source) => ChangeShortcut(Path.Combine(source, "WG-Frog.exe"), (_, s) =>
+    {
+        (s.TargetPath, s.WorkingDirectory, s.IconLocation) = (InstalledProgram.LauncherPath, InstalledProgram.Folder, InstalledProgram.FilePath + ",0");
+        s.Save();
+    });
+
+    /// <summary>The one moved above. The uninstaller knows only the shortcuts it has created itself.</summary>
+    public static void RemoveShortcut() => ChangeShortcut(InstalledProgram.LauncherPath, (file, _) => File.Delete(file));
+
+    private static void ChangeShortcut(string target, Action<string, dynamic> change)
     {
         try
         {
@@ -66,9 +75,7 @@ internal static class DataTakeover
                 string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WG-Frog.lnk");
                 if (!File.Exists(file)) return 0;
                 dynamic s = ((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!).CreateShortcut(file);
-                if (!WindowsStartup.IsSamePath((string)s.TargetPath, Path.Combine(source, "WG-Frog.exe"))) return 0;
-                (s.TargetPath, s.WorkingDirectory, s.IconLocation) = (Path.Combine(InstalledProgram.Folder, "WG-Frog-start.exe"), InstalledProgram.Folder, InstalledProgram.FilePath + ",0");
-                s.Save();
+                if (WindowsStartup.IsSamePath((string)s.TargetPath, target)) change(file, s);
                 return 0;
             });
         }

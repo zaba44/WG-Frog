@@ -211,7 +211,12 @@ partial class MainWindow : IMainWindow, SettingsPage.ISettingsHost
 
     private static void OpenUrl(string address)
     {
-        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
+        try
+        {
+            // The protected copies have their own temporary folder, where a browser started by us could not write. Explorer starts it as the user would.
+            if (UserData.IsSeparate) Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{address}\"") { UseShellExecute = false })?.Dispose();
+            else Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
+        }
         catch (Exception e) { QuestionDialog.ShowWarning(null, T($"Nie udało się otworzyć przeglądarki ({e.Message}).\nAdres: {address}", $"Could not open the browser ({e.Message}).\nAddress: {address}")); }
     }
 
