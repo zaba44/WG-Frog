@@ -1,6 +1,6 @@
 # WG-Frog: help
 
-[Polski](pomoc.pl.md)
+[Polski](help.pl.md)
 
 WG-Frog connects your computer to WireGuard servers. It can keep several tunnels on at once and add VXLAN to one of them. It does not need the WireGuard app, but can run next to it.
 
