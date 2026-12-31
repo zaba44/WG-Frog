@@ -212,11 +212,20 @@ public class MikroTikTests
     {
         var (d, c) = MikroTik.Commands("Dom żaba", "10.8.0.5", new VxlanSettings { Vtep = "10.8.0.1", Vni = 46 }, "bridge", "wireguard1");
         Assert.Contains("/interface vxlan add name=vxlan-dom-zaba vni=46 port=4789", d);
-        Assert.Contains("remote-ip=10.8.0.5", d);
+        Assert.Contains("remote-ip=10.8.0.5 port=4789", d);
         Assert.Contains("bridge=\"bridge\"", d);
         Assert.Contains("in-interface=\"wireguard1\"", d);
         Assert.Equal(4, d.Trim().Split('\n').Length);
         foreach (string s in new[] { "firewall filter", "bridge port", "vxlan vteps", "vxlan remove" }) Assert.Contains(s, c);
+    }
+
+    [Fact]
+    public void Own_port_is_used_in_every_command_that_needs_it()
+    {
+        string d = MikroTik.Commands("x", "10.8.0.5", new VxlanSettings { Vtep = "10.8.0.1", Port = 5000 }, "bridge", "").Add;
+        Assert.Contains("vni=46 port=5000", d);
+        Assert.Contains("remote-ip=10.8.0.5 port=5000", d);
+        Assert.Contains("dst-port=5000", d);
     }
 
     [Fact]

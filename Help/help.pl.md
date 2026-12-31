@@ -121,6 +121,13 @@ VXLAN przenosi przez tunel całą sieć lokalną, razem z DHCP. Potrzebny jest r
 - Karty FrogVXLAN nie łącz mostkiem z kartą Ethernet w Windows. Może powstać pętla w sieci.
 - VXLAN bez WireGuarda nie jest szyfrowany.
 
+### VXLAN czeka na router
+
+WireGuard działa, ale VXLAN czeka na router albo karta ma adres 169.254…? Sprawdź po kolei:
+
+- **Antywirus z własną zaporą**, na przykład Norton albo ESET. Program dodaje regułę tylko do zapory Windows. W antywirusie zezwól na przychodzące UDP na port z ustawień VXLAN (zwykle 4789) z adresu routera w tunelu.
+- **Port na routerze.** Polecenia z wersji starszych niż 0.9.3 nie podawały go przy adresie komputera, a RouterOS przed 7.18 wpisywał wtedy 8472. Sprawdź to poleceniem `/interface vxlan vteps print detail`. Port ma być taki sam jak w tunelu.
+
 ## Zabezpieczenia
 
 Klucze są zaszyfrowane dla Twojego konta Windows. Na innym komputerze albo po ponownej instalacji Windows takich tuneli nie da się odczytać. Są na to dwa sposoby:

@@ -15,7 +15,8 @@ public static class MikroTik
         string[] add =
         [
             $"/interface vxlan add name={iface} vni={v.Vni} port={v.Port} mtu=1500 dont-fragment=disabled comment={Decode(description)}",
-            $"/interface vxlan vteps add interface={iface} remote-ip={computerAddress}",
+            // RouterOS before 7.18 sends to 8472 when the port is not given here, whatever port the interface has.
+            $"/interface vxlan vteps add interface={iface} remote-ip={computerAddress} port={v.Port}",
             $"/interface bridge port add bridge={Decode(bridge)} interface={iface} comment={Decode(description)}",
             $":if ([:len {blocker}] > 0) do={{{rule} place-before=[:pick {blocker} 0]}} else={{{rule}}}",
         ];

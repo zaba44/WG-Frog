@@ -121,6 +121,13 @@ VXLAN carries a whole local network through the tunnel, including DHCP. You need
 - Do not bridge the FrogVXLAN adapter with an Ethernet adapter in Windows. It may create a network loop.
 - VXLAN without WireGuard is not encrypted.
 
+### VXLAN is waiting for the router
+
+WireGuard works, but VXLAN is waiting for the router or the adapter has a 169.254… address? Check in this order:
+
+- **An antivirus with its own firewall**, for example Norton or ESET. The program adds a rule only to Windows Firewall. In the antivirus, allow incoming UDP on the port from the VXLAN settings (usually 4789) from the router's address in the tunnel.
+- **The port on the router.** Commands from versions before 0.9.3 did not give it next to the computer's address, and RouterOS before 7.18 then used 8472. Check with `/interface vxlan vteps print detail`. The port must be the same as in the tunnel.
+
 ## Security
 
 The keys are encrypted for your Windows account. On another computer or after reinstalling Windows such tunnels cannot be read. There are two ways around this:
