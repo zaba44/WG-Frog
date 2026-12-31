@@ -125,7 +125,7 @@ VXLAN przenosi przez tunel całą sieć lokalną, razem z DHCP. Potrzebny jest r
 
 WireGuard działa, ale VXLAN czeka na router albo karta ma adres 169.254…? Sprawdź po kolei:
 
-- **Antywirus z własną zaporą**, na przykład Norton albo ESET. Program dodaje regułę tylko do zapory Windows. W antywirusie zezwól na przychodzące UDP na port z ustawień VXLAN (zwykle 4789) z adresu routera w tunelu.
+- **Antywirus z własną zaporą**, na przykład Norton albo ESET. Program dodaje regułę tylko do zapory Windows. W antywirusie zezwól na przychodzące UDP na port z ustawień VXLAN (zwykle 4789) z adresu routera w tunelu. W Nortonie trzeba było też oznaczyć sieć tunelu (karta „Frog-” i nazwa tunelu) jako prywatną. Rób tak tylko z siecią, której ufasz.
 - **Port na routerze.** Polecenia z wersji starszych niż 0.9.3 nie podawały go przy adresie komputera, a RouterOS przed 7.18 wpisywał wtedy 8472. Sprawdź to poleceniem `/interface vxlan vteps print detail`. Port ma być taki sam jak w tunelu.
 
 ## Zabezpieczenia

@@ -125,7 +125,7 @@ VXLAN carries a whole local network through the tunnel, including DHCP. You need
 
 WireGuard works, but VXLAN is waiting for the router or the adapter has a 169.254… address? Check in this order:
 
-- **An antivirus with its own firewall**, for example Norton or ESET. The program adds a rule only to Windows Firewall. In the antivirus, allow incoming UDP on the port from the VXLAN settings (usually 4789) from the router's address in the tunnel.
+- **An antivirus with its own firewall**, for example Norton or ESET. The program adds a rule only to Windows Firewall. In the antivirus, allow incoming UDP on the port from the VXLAN settings (usually 4789) from the router's address in the tunnel. In Norton the tunnel's network (the adapter “Frog-” and the tunnel name) also had to be marked as private. Do this only with a network you trust.
 - **The port on the router.** Commands from versions before 0.9.3 did not give it next to the computer's address, and RouterOS before 7.18 then used 8472. Check with `/interface vxlan vteps print detail`. The port must be the same as in the tunnel.
 
 ## Security
